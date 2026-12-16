@@ -5,7 +5,8 @@ import OnboardingWizard from '@/components/dashboard/OnboardingWizard';
 import { useDeveloper } from '@/hooks/useDeveloper';
 import { supabase } from '@/db/supabase';
 import { Project, Client, Payment } from '@/types/types';
-import { formatCurrency, formatDate } from '@/utils/paystack';
+import { useDeveloperBalances, balanceFor } from '@/hooks/useDeveloperBalances';
+import { formatCurrency, formatDate, effectiveCommissionRate } from '@/utils/paystack';
 import {
   Repeat,
   DollarSign,
@@ -32,7 +33,10 @@ export default function DashboardHomePage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
   const [recentPayments, setRecentPayments] = useState<Payment[]>([]);
-  const [revenue30d, setRevenue30d] = useState(0);
+  const [revenue30d, setRevenue30d] = useState<Record<string, number>>({});
+  const { balances, refreshBalances } = useDeveloperBalances(developer?.id);
+  const ghsBalance = balanceFor(balances, 'GHS');
+  const withdrawable = balances.filter((b) => Number(b.available) > 0);
   const [dataLoading, setDataLoading] = useState(true);
   const [showWizard, setShowWizard] = useState(false);
   const [showSkeleton, setShowSkeleton] = useState(false);
@@ -77,7 +81,7 @@ export default function DashboardHomePage() {
         // 2. Fetch clients
         const { data: clientData } = await supabase
           .from('clients')
-          .select('*, project:projects(name, currency, amount)')
+          .select('*, project:projects(name, currency, amount, billing_cycle, escrow_enabled)')
           .in('project_id', projectIds);
 
         const clientList = (clientData as Client[]) || [];
@@ -100,14 +104,17 @@ export default function DashboardHomePage() {
           const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
           const { data: monthPayments } = await supabase
             .from('payments')
-            .select('developer_amount')
+            .select('developer_amount, currency')
             .in('client_id', clientIds)
             .eq('status', 'SUCCESS')
             .gte('paid_at', thirtyDaysAgo);
 
           if (monthPayments) {
-            const sum30d = monthPayments.reduce((acc, p) => acc + Number(p.developer_amount || 0), 0);
-            setRevenue30d(sum30d);
+            const byCurrency = monthPayments.reduce<Record<string, number>>((acc, p) => {
+              acc[p.currency] = (acc[p.currency] || 0) + Number(p.developer_amount || 0);
+              return acc;
+            }, {});
+            setRevenue30d(byCurrency);
           }
         }
       }
@@ -118,48 +125,39 @@ export default function DashboardHomePage() {
     }
   };
 
-  const handleWithdraw = async () => {
+  const handleWithdraw = async (currency: string, available: number) => {
     if (!developer) return;
     try {
       setWithdrawing(true);
-      const result = await executeCashOut(developer);
-
-      if (result.status === 'PENDING') {
-        toast.info(result.message);
-      } else {
-        toast.success(result.message);
-      }
-
+      const result = await executeCashOut(developer, currency, available);
+      if (result.status === 'PROCESSING') toast.info(result.message);
+      else toast.success(result.message);
       await refreshDeveloper();
+      await refreshBalances();
     } catch (err: any) {
       console.error('Withdrawal error:', err);
       toast.error('Cash out failed: ' + (err.message || 'Please check your bank details.'));
-    } finally {
-      setWithdrawing(false);
-    }
+    } finally { setWithdrawing(false); }
   };
 
   // Compute Metrics
   const activeSubscriptions = clients.filter((c) => c.status === 'ACTIVE').length;
   const overdueClients = clients.filter((c) => c.status === 'OVERDUE');
 
-  // MRR estimation normalized by billing cycle
-  const mrr = clients.reduce((acc, client) => {
-    if (client.status !== 'ACTIVE' || !client.project) return acc;
+  // MRR per currency, normalized by billing cycle; escrow and one-time
+  // projects are not recurring revenue.
+  const mrrByCurrency = clients.reduce<Record<string, number>>((acc, client) => {
+    if (client.status !== 'ACTIVE' || !client.project || client.project.escrow_enabled) return acc;
     const amount = Number(client.project.amount || 0);
-    const cycle = client.project.billing_cycle;
-    switch (cycle) {
-      case 'MONTHLY':
-        return acc + amount;
-      case 'QUARTERLY':
-        return acc + amount / 3;
-      case 'ANNUALLY':
-        return acc + amount / 12;
-      case 'ONE_TIME':
-      default:
-        return acc;
-    }
-  }, 0);
+    const monthly = client.project.billing_cycle === 'MONTHLY' ? amount
+      : client.project.billing_cycle === 'QUARTERLY' ? amount / 3
+      : client.project.billing_cycle === 'ANNUALLY' ? amount / 12
+      : 0;
+    if (monthly > 0) acc[client.project.currency] = (acc[client.project.currency] || 0) + monthly;
+    return acc;
+  }, {});
+  const otherCurrencies = (rec: Record<string, number>) =>
+    Object.entries(rec).filter(([c, v]) => c !== 'GHS' && v > 0);
 
   // Renewals in next 7 days
   const now = new Date();
@@ -220,9 +218,9 @@ export default function DashboardHomePage() {
           <OnboardingWizard
             developer={developer}
             onComplete={async (updates) => {
-              await updateDeveloper(updates);
-              setShowWizard(false);
-              refreshDeveloper();
+              const result = await updateDeveloper(updates);
+              if (!result.error) { setShowWizard(false); refreshDeveloper(); }
+              return result;
             }}
             onDismiss={() => setShowWizard(false)}
           />
@@ -238,7 +236,7 @@ export default function DashboardHomePage() {
                   Bank Account Not Verified
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  Connect and verify your local Ghanaian bank account to receive automated subscription payouts.
+                  Connect and verify your local bank account so you can withdraw your available balance.
                 </p>
               </div>
             </div>
@@ -275,7 +273,7 @@ export default function DashboardHomePage() {
         )}
 
         {/* ✅ Cash-Out Banner: shown whenever developer has a withdrawable balance */}
-        {Number(developer?.pending_balance || 0) > 0 && developer?.bank_verified && (
+        {withdrawable.length > 0 && developer?.bank_verified && (
           <div
             id="cashout-banner"
             className="relative overflow-hidden rounded-xl border border-emerald-500/40 bg-gradient-to-r from-emerald-950/60 via-emerald-900/40 to-emerald-950/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
@@ -288,27 +286,29 @@ export default function DashboardHomePage() {
               </div>
               <div>
                 <p className="text-sm font-bold text-emerald-300">
-                  {formatCurrency(developer.pending_balance || 0, 'GHS')} ready to withdraw
+                  {withdrawable.map((b) => formatCurrency(b.available, b.currency)).join(' · ')} ready to withdraw
                 </p>
                 <p className="text-xs text-emerald-400/70">
-                  Your earnings are cleared — tap to send to {developer.bank_name || 'your bank'} (••••{developer.bank_account_number?.slice(-4)})
+                  Tap to withdraw to {developer.bank_name || 'your bank'} (••••{developer.bank_account_number?.slice(-4)})
                 </p>
               </div>
             </div>
             <div className="flex items-center gap-2 relative z-10 shrink-0">
-              <Button
-                id="dashboard-cashout-btn"
-                size="sm"
-                className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-bold shadow-lg shadow-emerald-900/50 transition-all"
-                disabled={withdrawing}
-                onClick={handleWithdraw}
-              >
-                {withdrawing ? (
-                  <><Loader2 className="w-4 h-4 animate-spin mr-1.5" /> Processing...</>
-                ) : (
-                  <><ArrowDownToLine className="w-4 h-4 mr-1.5" /> Cash Out Now</>
-                )}
-              </Button>
+              {withdrawable.map((b) => (
+                <Button
+                  key={b.currency}
+                  size="sm"
+                  className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-bold shadow-lg shadow-emerald-900/50 transition-all"
+                  disabled={withdrawing}
+                  onClick={() => handleWithdraw(b.currency, Number(b.available))}
+                >
+                  {withdrawing ? (
+                    <><Loader2 className="w-4 h-4 animate-spin mr-1.5" /> Processing...</>
+                  ) : (
+                    <><ArrowDownToLine className="w-4 h-4 mr-1.5" /> Cash Out {b.currency}</>
+                  )}
+                </Button>
+              ))}
               <Link to="/dashboard/earnings">
                 <Button size="sm" variant="outline" className="border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10">
                   History
@@ -319,13 +319,13 @@ export default function DashboardHomePage() {
         )}
 
         {/* Bank not verified nudge (only if balance > 0 but bank not verified) */}
-        {Number(developer?.pending_balance || 0) > 0 && !developer?.bank_verified && (
+        {withdrawable.length > 0 && !developer?.bank_verified && (
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <Banknote className="w-5 h-5 text-amber-400 shrink-0" />
               <div>
                 <p className="text-sm font-semibold text-amber-300">
-                  {formatCurrency(developer?.pending_balance || 0, 'GHS')} waiting — verify your bank to cash out
+                  {withdrawable.map((b) => formatCurrency(b.available, b.currency)).join(' · ')} waiting — verify your bank to cash out
                 </p>
                 <p className="text-xs text-muted-foreground">Your earnings are accumulating but can't be released until your bank account is verified.</p>
               </div>
@@ -358,11 +358,14 @@ export default function DashboardHomePage() {
                 <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
               </CardDescription>
               <CardTitle className="text-2xl font-bold font-mono">
-                {formatCurrency(mrr, 'GHS')}
+                {formatCurrency(mrrByCurrency['GHS'] || 0, 'GHS')}
               </CardTitle>
             </CardHeader>
-            <CardContent className="px-4 pb-4 pt-0">
-              <span className="text-[11px] text-emerald-400 font-medium">Monthly run-rate</span>
+            <CardContent className="px-4 pb-4 pt-0 space-y-0.5">
+              <span className="text-[11px] text-emerald-400 font-medium block">Monthly run-rate (GHS)</span>
+              {otherCurrencies(mrrByCurrency).map(([c, v]) => (
+                <span key={c} className="text-[11px] text-muted-foreground block">{c}: {formatCurrency(v, c)}/mo</span>
+              ))}
             </CardContent>
           </Card>
 
@@ -373,26 +376,36 @@ export default function DashboardHomePage() {
                 <DollarSign className="w-3.5 h-3.5 text-primary" />
               </CardDescription>
               <CardTitle className="text-2xl font-bold font-mono">
-                {formatCurrency(revenue30d, 'GHS')}
+                {formatCurrency(revenue30d['GHS'] || 0, 'GHS')}
               </CardTitle>
             </CardHeader>
-            <CardContent className="px-4 pb-4 pt-0">
-              <span className="text-[11px] text-muted-foreground">After commissions</span>
+            <CardContent className="px-4 pb-4 pt-0 space-y-0.5">
+              <span className="text-[11px] text-muted-foreground block">After commissions (GHS)</span>
+              {otherCurrencies(revenue30d).map(([c, v]) => (
+                <span key={c} className="text-[11px] text-muted-foreground block">{c}: {formatCurrency(v, c)}</span>
+              ))}
             </CardContent>
           </Card>
 
           <Card className="bg-card border-border/60">
             <CardHeader className="pb-2 pt-4 px-4">
               <CardDescription className="text-xs flex items-center justify-between">
-                <span>Pending Balance</span>
+                <span>Available Balance</span>
                 <CreditCard className="w-3.5 h-3.5 text-amber-400" />
               </CardDescription>
               <CardTitle className="text-2xl font-bold font-mono text-emerald-400">
-                {formatCurrency(developer?.pending_balance || 0, 'GHS')}
+                {formatCurrency(ghsBalance.available, 'GHS')}
               </CardTitle>
             </CardHeader>
-            <CardContent className="px-4 pb-4 pt-0">
-              <span className="text-[11px] text-muted-foreground">Ready for payout</span>
+            <CardContent className="px-4 pb-4 pt-0 space-y-0.5">
+              <span className="text-[11px] text-muted-foreground block">
+                GHS ready to withdraw · reserved {formatCurrency(ghsBalance.reserved, 'GHS')}
+              </span>
+              {balances.filter((b) => b.currency !== 'GHS').map((b) => (
+                <span key={b.currency} className="text-[11px] text-muted-foreground block">
+                  {b.currency}: {formatCurrency(b.available, b.currency)} available
+                </span>
+              ))}
             </CardContent>
           </Card>
 
@@ -536,7 +549,7 @@ export default function DashboardHomePage() {
                 </div>
                 <div className="pt-2 border-t border-border/40 flex justify-between items-center text-xs">
                   <span className="text-muted-foreground">Platform Fee</span>
-                  <span className="font-bold text-foreground">{developer?.commission_rate}%</span>
+                  <span className="font-bold text-foreground">{effectiveCommissionRate(developer)}%</span>
                 </div>
               </CardContent>
               <div className="p-3 bg-muted/30 border-t border-border/40">

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { supabase } from '@/db/supabase';
-import { Client, Project, Developer } from '@/types/types';
+import { Client, Project, Developer, Milestone } from '@/types/types';
+import { MilestoneStatusBadge } from '@/components/dashboard/MilestonesPanel';
 import { formatCurrency } from '@/utils/paystack';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -31,6 +32,12 @@ export default function PublicPaymentPage() {
   const [paymentSuccess, setPaymentSuccess] = useState(false);
   const [invoiceRef, setInvoiceRef] = useState<string>('');
   const [errorStatus, setErrorStatus] = useState<string | null>(null);
+  const [milestones, setMilestones] = useState<Milestone[]>([]);
+  const [selectedMilestoneId, setSelectedMilestoneId] = useState<string>('');
+  const [paidAmount, setPaidAmount] = useState<number | null>(null);
+  const isEscrow = !!project?.escrow_enabled;
+  const selectedMilestone = milestones.find((m) => m.id === selectedMilestoneId) || null;
+  const amountDue = isEscrow ? Number(selectedMilestone?.amount || 0) : Number(project?.amount || 0);
 
   useEffect(() => {
     loadCheckoutDetails();
@@ -41,95 +48,34 @@ export default function PublicPaymentPage() {
     try {
       setLoading(true);
       setErrorStatus(null);
-
-      // 1. Attempt secure parameterized RPC function
+      // RPC only, fail closed: the sanitized checkout RPC is the single
+      // source. No direct-table fallback queries as anon.
       const { data: details, error: detailsErr } = await supabase.rpc(
         'get_payment_checkout_details',
         { p_payment_token: token }
       );
-
-      if (!detailsErr && details && !details.error) {
-        const clientData = details.client as Client;
-        const projectData = details.project as Project;
-        const developerData = details.developer as Developer;
-
-        setClient(clientData);
-        if (clientData.status === 'ACTIVE') {
-          setErrorStatus('ALREADY_ACTIVE');
-        }
-        if (!projectData.is_active) {
-          setErrorStatus('PROJECT_INACTIVE');
-          return;
-        }
-        setProject(projectData);
-        setDeveloper(developerData);
-        return;
-      }
-
-      if (detailsErr) {
-        console.warn('RPC get_payment_checkout_details not available or failed:', detailsErr);
-      } else if (details?.error) {
-        console.warn('RPC returned error:', details.error);
-      }
-
-      // 2. Resilient Direct Fallback
-      const { data: cData, error: cErr } = await supabase
-        .from('clients')
-        .select('*')
-        .eq('payment_link_token', token)
-        .maybeSingle();
-
-      if (cErr) {
-        console.error('Direct client query failed (likely RLS):', cErr);
-      }
-
-      if (!cData) {
-        console.warn(`No client record found for token: "${token}"`);
+      if (detailsErr || !details || details.error || !details.client || !details.project) {
         setErrorStatus('INVALID_LINK');
         return;
       }
-
-      setClient(cData as Client);
-
-      if (cData.status === 'ACTIVE') {
+      const clientData = details.client as Client;
+      const projectData = details.project as Project;
+      if (!projectData.is_active) { setErrorStatus('PROJECT_INACTIVE'); return; }
+      setClient(clientData);
+      setProject(projectData);
+      setDeveloper((details.developer as Developer) || null);
+      const ms = (details.milestones as Milestone[]) || [];
+      setMilestones(ms);
+      const firstPending = ms.find((m) => m.status === 'PENDING_FUNDING');
+      if (firstPending) setSelectedMilestoneId(firstPending.id);
+      // ALREADY_ACTIVE only blocks non-escrow subscriptions; escrow
+      // clients return here to fund further milestones.
+      if (clientData.status === 'ACTIVE' && !projectData.escrow_enabled) {
         setErrorStatus('ALREADY_ACTIVE');
-      }
-
-      const { data: pData, error: pErr } = await supabase
-        .from('projects')
-        .select('*')
-        .eq('id', cData.project_id)
-        .single();
-
-      if (pErr || !pData) {
-        console.error('Project query error:', pErr);
-        setErrorStatus('PROJECT_NOT_FOUND');
-        return;
-      }
-
-      if (!pData.is_active) {
-        setErrorStatus('PROJECT_INACTIVE');
-        return;
-      }
-
-      setProject(pData as Project);
-
-      const { data: devData, error: devErr } = await supabase
-        .from('developers')
-        .select('*')
-        .eq('id', pData.developer_id)
-        .single();
-
-      if (devErr) {
-        console.warn('Developer query error:', devErr);
-      }
-
-      if (devData) {
-        setDeveloper(devData as Developer);
       }
     } catch (err: any) {
       console.error('loadCheckoutDetails unexpected error:', err);
-      setErrorStatus('ERROR');
+      setErrorStatus('INVALID_LINK');
     } finally {
       setLoading(false);
     }
@@ -143,10 +89,14 @@ export default function PublicPaymentPage() {
   // checks amount/currency/email against the project, and only then records
   // it with the service role. A fake reference records nothing.
   const executeFinalizePayment = async (paystackReference: string) => {
-    if (!client || !project || !developer) return;
+    if (!client || !project) return;
 
     const { data, error } = await supabase.functions.invoke('verify-client-payment', {
-      body: { reference: paystackReference, client_id: client.id },
+      body: {
+        reference: paystackReference,
+        client_id: client.id,
+        ...(isEscrow && selectedMilestone ? { milestone_id: selectedMilestone.id } : {}),
+      },
     });
 
     if (error) {
@@ -165,14 +115,19 @@ export default function PublicPaymentPage() {
     }
 
     setInvoiceRef(data.invoice_number || '');
+    setPaidAmount(amountDue);
     setPaymentSuccess(true);
     toast.success('Payment authorized via Paystack!');
   };
 
   const handlePaystackPayment = async () => {
-    if (!client || !project || !developer) return;
+    if (!client || !project) return;
     if (!agreedTerms) {
       toast.error('Please accept the service and cancellation terms before paying');
+      return;
+    }
+    if (isEscrow && !selectedMilestone) {
+      toast.error('Select a milestone to fund');
       return;
     }
 
@@ -204,12 +159,14 @@ export default function PublicPaymentPage() {
           const handler = (window as any).PaystackPop.setup({
             key: paystackKey,
             email: client.email,
-            amount: Math.round(Number(project.amount) * 100),
+            amount: Math.round(amountDue * 100),
             currency: project.currency,
             ref: paystackReference,
             // Lets the paystack-webhook match this payment to the client
             // exactly instead of falling back to an email match.
-            metadata: { client_id: client.id, project_id: project.id },
+            metadata: isEscrow && selectedMilestone
+              ? { kind: 'MILESTONE_FUNDING', client_id: client.id, project_id: project.id, milestone_id: selectedMilestone.id }
+              : { kind: 'CLIENT_PAYMENT', client_id: client.id, project_id: project.id },
             // Paystack v1 does NOT support async callbacks (they return a Promise,
             // which fails Paystack's internal `typeof callback === 'function'` guard).
             // Use a synchronous wrapper that internally fires the async logic.
@@ -236,7 +193,9 @@ export default function PublicPaymentPage() {
       // No Paystack key configured: there is no real transaction to verify,
       // and recording one without verification would reopen the ledger hole
       // closed by migration 00004 — so fail loudly instead of simulating.
-      toast.error('Payment is not configured: no Paystack public key found');
+      toast.error(isRealKey
+        ? 'Could not load Paystack checkout. Check your connection and try again.'
+        : 'Payment is not configured: no Paystack public key found');
       return;
     } catch (err: any) {
       console.error(err);
@@ -295,14 +254,7 @@ export default function PublicPaymentPage() {
           <CardDescription>
             You already have an active subscription for this service. You do not need to pay again.
           </CardDescription>
-          {client?.portal_token && (
-            <Link to={`/portal/${client.portal_token}`}>
-              <Button className="w-full">
-                Open Client Self-Serve Portal
-                <ArrowRight className="w-4 h-4 ml-2" />
-              </Button>
-            </Link>
-          )}
+          <p className="text-xs text-muted-foreground">Use the portal link your developer sent you to manage this subscription.</p>
         </Card>
       </div>
     );
@@ -321,6 +273,7 @@ export default function PublicPaymentPage() {
             <CardTitle className="text-2xl font-bold">Payment Confirmed!</CardTitle>
             <p className="text-sm text-muted-foreground">
               Thank you, {client?.name}. Your payment for <strong>{project?.name}</strong> has been successfully processed by Paystack.
+              {isEscrow && ' Your funds are held in escrow in Wewopay\'s Paystack balance until you approve delivery of the milestone.'}
             </p>
           </div>
 
@@ -332,7 +285,7 @@ export default function PublicPaymentPage() {
             <div className="flex justify-between">
               <span className="text-muted-foreground">Amount Paid:</span>
               <span className="font-mono font-bold">
-                {formatCurrency(project?.amount || 0, project?.currency)}
+                {formatCurrency(paidAmount ?? project?.amount ?? 0, project?.currency)}
               </span>
             </div>
             <div className="flex justify-between">
@@ -361,7 +314,7 @@ export default function PublicPaymentPage() {
                   projectName: project?.name || 'Retainer Service',
                   projectDescription: project?.description,
                   billingCycle: project?.billing_cycle || 'MONTHLY',
-                  amount: Number(project?.amount || 0),
+                  amount: Number(paidAmount ?? project?.amount ?? 0),
                   currency: project?.currency || 'GHS',
                   status: 'PAID',
                 });
@@ -370,14 +323,7 @@ export default function PublicPaymentPage() {
               <Download className="w-3.5 h-3.5 mr-1.5" />
               Download Receipt PDF
             </Button>
-            {client?.portal_token && (
-              <Link to={`/portal/${client.portal_token}`} className="flex-1">
-                <Button className="w-full text-xs font-semibold">
-                  Manage Subscription Portal
-                  <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
-                </Button>
-              </Link>
-            )}
+            <p className="flex-1 text-xs text-muted-foreground self-center">Manage this in your client portal (link from your developer).</p>
           </div>
         </Card>
       </div>
@@ -408,7 +354,7 @@ export default function PublicPaymentPage() {
             {developer?.business_name || developer?.name || 'Developer Studio'}
           </h2>
           <p className="text-xs text-muted-foreground">
-            Secure client subscription checkout powered by Paystack
+            {isEscrow ? 'Secure milestone escrow checkout powered by Paystack' : 'Secure client subscription checkout powered by Paystack'}
           </p>
         </div>
 
@@ -438,10 +384,12 @@ export default function PublicPaymentPage() {
             <div className="p-4 rounded-xl bg-muted/40 border border-border/40 flex items-baseline justify-between">
               <div>
                 <span className="text-3xl font-bold font-mono text-foreground">
-                  {formatCurrency(project?.amount || 0, project?.currency)}
+                  {formatCurrency(isEscrow ? amountDue : project?.amount || 0, project?.currency)}
                 </span>
                 <span className="text-xs text-muted-foreground ml-1">
-                  /{project?.billing_cycle.toLowerCase()}
+                  {isEscrow
+                    ? `milestone funding · total contract ${formatCurrency(project?.amount || 0, project?.currency)}`
+                    : `/${project?.billing_cycle.toLowerCase()}`}
                 </span>
               </div>
               {project?.trial_days ? (
@@ -452,6 +400,42 @@ export default function PublicPaymentPage() {
                 <span className="text-xs text-muted-foreground">Due Today</span>
               )}
             </div>
+
+            {isEscrow && (
+              <div className="space-y-2">
+                <span className="font-semibold text-muted-foreground uppercase text-[10px] tracking-wider">
+                  Select a milestone to fund
+                </span>
+                {milestones.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No milestones have been set up for this project yet. Contact the developer.</p>
+                ) : milestones.map((m) => {
+                  const fundable = m.status === 'PENDING_FUNDING';
+                  const selected = selectedMilestoneId === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      disabled={!fundable}
+                      onClick={() => setSelectedMilestoneId(m.id)}
+                      className={`w-full text-left p-3 rounded-lg border flex items-center justify-between gap-3 ${selected ? 'border-primary bg-primary/5' : 'border-border/40'} ${fundable ? '' : 'opacity-60 cursor-not-allowed'}`}
+                    >
+                      <span className="min-w-0">
+                        <span className="block text-sm font-semibold truncate">{m.title}</span>
+                        {m.description && <span className="block text-xs text-muted-foreground truncate">{m.description}</span>}
+                      </span>
+                      <span className="flex items-center gap-2 shrink-0">
+                        <MilestoneStatusBadge status={m.status} />
+                        <span className="font-mono font-bold text-sm">{formatCurrency(m.amount, m.currency)}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+                <p className="text-[11px] text-muted-foreground">
+                  Funds are held in escrow in Wewopay's Paystack balance until you approve delivery
+                  of the milestone, or a dispute is resolved. Wewopay is not a bank or licensed escrow agent.
+                </p>
+              </div>
+            )}
 
             {/* Client Pre-filled Info */}
             <div className="space-y-1.5 text-xs">
@@ -500,18 +484,22 @@ export default function PublicPaymentPage() {
                 htmlFor="agree"
                 className="text-xs text-muted-foreground leading-snug cursor-pointer"
               >
-                I authorize recurring charges of{' '}
-                <strong className="text-foreground">
-                  {formatCurrency(project?.amount || 0, project?.currency)}
-                </strong>{' '}
-                to my card/account via Paystack according to the stated terms.
+                {isEscrow ? (
+                  <>I agree to fund this milestone for{' '}
+                    <strong className="text-foreground">{formatCurrency(amountDue, project?.currency)}</strong>{' '}
+                    via Paystack, held in escrow until I approve delivery, according to the stated terms.</>
+                ) : (
+                  <>I authorize recurring charges of{' '}
+                    <strong className="text-foreground">{formatCurrency(project?.amount || 0, project?.currency)}</strong>{' '}
+                    to my card/account via Paystack according to the stated terms.</>
+                )}
               </label>
             </div>
 
             {/* Pay Button */}
             <Button
               className="w-full font-bold h-11 text-sm shadow-lg"
-              disabled={!agreedTerms || processing}
+              disabled={!agreedTerms || processing || (isEscrow && !selectedMilestone)}
               onClick={handlePaystackPayment}
               style={{
                 backgroundColor: agreedTerms ? project?.brand_color || '#3b82f6' : undefined,
@@ -522,7 +510,7 @@ export default function PublicPaymentPage() {
               ) : (
                 <>
                   <Lock className="w-4 h-4 mr-2" />
-                  Pay {formatCurrency(project?.amount || 0, project?.currency)} with Paystack
+                  {isEscrow ? 'Fund milestone' : 'Pay'} {formatCurrency(isEscrow ? amountDue : project?.amount || 0, project?.currency)} with Paystack
                 </>
               )}
             </Button>

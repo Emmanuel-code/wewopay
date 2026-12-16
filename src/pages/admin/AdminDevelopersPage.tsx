@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import AdminLayout from '@/components/layouts/AdminLayout';
 import { supabase } from '@/db/supabase';
-import { Developer } from '@/types/types';
+import { Developer, DeveloperBalance } from '@/types/types';
 import { formatCurrency, formatDate } from '@/utils/paystack';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -15,19 +15,36 @@ export default function AdminDevelopersPage() {
   const [search, setSearch] = useState('');
   const [editingDev, setEditingDev] = useState<Developer | null>(null);
   const [adjustAmount, setAdjustAmount] = useState('0');
+  const [adjustCurrency, setAdjustCurrency] = useState('GHS');
+  const [adjustReason, setAdjustReason] = useState('');
+  const [balances, setBalances] = useState<DeveloperBalance[]>([]);
 
   const fetchDevelopers = async () => {
-    const { data } = await supabase.from('developers').select('*').order('created_at', { ascending: false });
-    setDevelopers((data as Developer[]) || []);
+    const [devRes, balRes] = await Promise.all([
+      supabase.from('developers').select('*').order('created_at', { ascending: false }),
+      supabase.from('developer_balances').select('*'),
+    ]);
+    if (devRes.error) toast.error('Could not load developers: ' + devRes.error.message);
+    setDevelopers((devRes.data as Developer[]) || []);
+    setBalances((balRes.data as DeveloperBalance[]) || []);
   };
+
+  const balancesFor = (devId: string) => balances.filter((b) => b.developer_id === devId);
 
   useEffect(() => {
     fetchDevelopers();
   }, []);
 
   const handleUpdatePlan = async (devId: string, plan: 'FREE' | 'PRO' | 'BUSINESS') => {
-    const rate = plan === 'FREE' ? 3.0 : plan === 'PRO' ? 1.5 : 0.8;
-    await supabase.from('developers').update({ plan, commission_rate: rate }).eq('id', devId);
+    const reason = window.prompt(`Reason for setting this developer to ${plan} (recorded in the audit log):`);
+    if (!reason || !reason.trim()) return;
+    const { data, error } = await supabase.rpc('admin_set_plan', {
+      p_developer_id: devId,
+      p_plan: plan,
+      p_reason: reason.trim(),
+    });
+    if (error) { toast.error('Plan change failed: ' + error.message); return; }
+    if (data && data.success === false) { toast.error(data.error || 'Plan change was not confirmed'); return; }
     toast.success(`Updated plan to ${plan}`);
     await fetchDevelopers();
   };
@@ -35,13 +52,20 @@ export default function AdminDevelopersPage() {
   const handleAdjustBalance = async () => {
     if (!editingDev) return;
     const addAmt = parseFloat(adjustAmount);
-    if (isNaN(addAmt)) return;
-
-    const newBal = Number(editingDev.pending_balance || 0) + addAmt;
-    await supabase.from('developers').update({ pending_balance: newBal }).eq('id', editingDev.id);
-    toast.success(`Adjusted balance by ${addAmt}`);
+    if (isNaN(addAmt) || addAmt === 0) { toast.error('Enter a non-zero adjustment amount'); return; }
+    if (!adjustReason.trim()) { toast.error('A reason is required for balance adjustments'); return; }
+    const { data, error } = await supabase.rpc('admin_adjust_balance', {
+      p_developer_id: editingDev.id,
+      p_currency: adjustCurrency,
+      p_amount: addAmt,
+      p_reason: adjustReason.trim(),
+    });
+    if (error) { toast.error('Balance adjustment failed: ' + error.message); return; }
+    if (data && data.success === false) { toast.error(data.error || 'Adjustment was not confirmed'); return; }
+    toast.success(`Adjusted ${adjustCurrency} balance by ${addAmt}`);
     setEditingDev(null);
     setAdjustAmount('0');
+    setAdjustReason('');
     await fetchDevelopers();
   };
 
@@ -80,7 +104,7 @@ export default function AdminDevelopersPage() {
                 <tr>
                   <th className="py-3 px-4 font-medium whitespace-nowrap">Developer</th>
                   <th className="py-3 px-4 font-medium whitespace-nowrap">Plan & Rate</th>
-                  <th className="py-3 px-4 font-medium whitespace-nowrap">Pending Balance</th>
+                  <th className="py-3 px-4 font-medium whitespace-nowrap">Available Balance</th>
                   <th className="py-3 px-4 font-medium whitespace-nowrap">Lifetime Earned</th>
                   <th className="py-3 px-4 font-medium whitespace-nowrap">Bank Verification</th>
                   <th className="py-3 px-4 font-medium whitespace-nowrap text-right">Actions</th>
@@ -100,10 +124,12 @@ export default function AdminDevelopersPage() {
                       <span className="font-semibold">{dev.commission_rate}%</span>
                     </td>
                     <td className="py-3 px-4 font-mono font-bold text-emerald-400 whitespace-nowrap">
-                      {formatCurrency(dev.pending_balance, 'GHS')}
+                      {balancesFor(dev.id).length === 0 ? formatCurrency(0, 'GHS')
+                        : balancesFor(dev.id).map((b) => formatCurrency(b.available, b.currency)).join(' · ')}
                     </td>
                     <td className="py-3 px-4 font-mono whitespace-nowrap">
-                      {formatCurrency(dev.total_earned, 'GHS')}
+                      {balancesFor(dev.id).length === 0 ? formatCurrency(0, 'GHS')
+                        : balancesFor(dev.id).map((b) => formatCurrency(b.total_earned, b.currency)).join(' · ')}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       {dev.bank_verified ? (
@@ -126,7 +152,7 @@ export default function AdminDevelopersPage() {
                           size="sm"
                           variant="ghost"
                           className="h-7 text-xs"
-                          onClick={() => handleUpdatePlan(dev.id, dev.plan === 'PRO' ? 'BUSINESS' : 'PRO')}
+                          onClick={() => handleUpdatePlan(dev.id, dev.plan === 'FREE' ? 'PRO' : dev.plan === 'PRO' ? 'BUSINESS' : 'FREE')}
                         >
                           Switch Plan
                         </Button>
@@ -145,7 +171,8 @@ export default function AdminDevelopersPage() {
             <Card className="max-w-md w-full p-6 space-y-4">
               <CardTitle className="text-lg">Adjust Balance for {editingDev.name}</CardTitle>
               <CardDescription>
-                Current Pending Balance: {formatCurrency(editingDev.pending_balance, 'GHS')}
+                Current available: {balancesFor(editingDev.id).length === 0 ? formatCurrency(0, 'GHS')
+                  : balancesFor(editingDev.id).map((b) => formatCurrency(b.available, b.currency)).join(' · ')}
               </CardDescription>
               <div className="space-y-2">
                 <label className="text-xs font-semibold">Adjustment Amount (+ or -)</label>
@@ -155,6 +182,14 @@ export default function AdminDevelopersPage() {
                   value={adjustAmount}
                   onChange={(e) => setAdjustAmount(e.target.value)}
                 />
+              </div>
+              <div className="space-y-2">
+                <label className="text-xs font-semibold">Currency</label>
+                <Input value={adjustCurrency} onChange={(e) => setAdjustCurrency(e.target.value.toUpperCase())} maxLength={3} />
+              </div>
+              <div className="space-y-2">
+                <label className="text-xs font-semibold">Reason (required, audit-logged)</label>
+                <Input value={adjustReason} onChange={(e) => setAdjustReason(e.target.value)} placeholder="e.g. Manual correction for duplicate charge" />
               </div>
               <div className="flex justify-end gap-3 pt-2">
                 <Button variant="ghost" size="sm" onClick={() => setEditingDev(null)}>

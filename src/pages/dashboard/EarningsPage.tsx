@@ -3,7 +3,8 @@ import DashboardLayout from '@/components/layouts/DashboardLayout';
 import { useDeveloper } from '@/hooks/useDeveloper';
 import { supabase } from '@/db/supabase';
 import { Payout } from '@/types/types';
-import { formatCurrency, formatDate } from '@/utils/paystack';
+import { formatCurrency, formatDate, effectiveCommissionRate } from '@/utils/paystack';
+import { useDeveloperBalances, balanceFor } from '@/hooks/useDeveloperBalances';
 import {
   DollarSign,
   TrendingUp,
@@ -24,6 +25,7 @@ import { executeCashOut } from '@/utils/payoutService';
 
 export default function EarningsPage() {
   const { developer, refreshDeveloper } = useDeveloper();
+  const { balances, refreshBalances } = useDeveloperBalances(developer?.id);
   const [payouts, setPayouts] = useState<Payout[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -51,10 +53,13 @@ export default function EarningsPage() {
     }
   }, [developer?.id]);
 
-  const totalPaidOut = payouts.reduce((acc, p) => {
-    if (p.status === 'SUCCESS') return acc + Number(p.amount || 0);
+  // Paid-out totals grouped per currency — never summed across currencies.
+  const paidOutByCurrency = payouts.reduce<Record<string, number>>((acc, p) => {
+    if (p.status === 'SUCCESS') acc[p.currency] = (acc[p.currency] || 0) + Number(p.amount || 0);
     return acc;
-  }, 0);
+  }, {});
+  const ghsBalance = balanceFor(balances, 'GHS');
+  const otherBalances = balances.filter((b) => b.currency !== 'GHS');
 
   const exportPayouts = () => {
     if (payouts.length === 0) {
@@ -79,35 +84,28 @@ export default function EarningsPage() {
 
   // Payout example figures, computed from the viewer's own tier so the
   // explainer never shows another tier's commission rate.
-  const tierRate = developer?.commission_rate ?? 3.0;
+  const tierRate = effectiveCommissionRate(developer);
   const exampleInvoice = 500;
   const examplePaystackFee = exampleInvoice * 0.015;
   const examplePlatformFee = (exampleInvoice * tierRate) / 100;
   const exampleNet = exampleInvoice - examplePaystackFee - examplePlatformFee;
 
-  const [withdrawing, setWithdrawing] = useState(false);
+  const [withdrawingCurrency, setWithdrawingCurrency] = useState<string | null>(null);
 
-  const handleWithdraw = async () => {
+  const handleWithdraw = async (currency: string, available: number) => {
     if (!developer) return;
-
     try {
-      setWithdrawing(true);
-      const result = await executeCashOut(developer);
-
-      if (result.status === 'PENDING') {
-        toast.info(result.message);
-      } else {
-        toast.success(result.message);
-      }
-
+      setWithdrawingCurrency(currency);
+      const result = await executeCashOut(developer, currency, available);
+      if (result.status === 'PROCESSING') toast.info(result.message);
+      else toast.success(result.message);
       await refreshDeveloper();
+      await refreshBalances();
       await fetchPayouts(developer.id);
     } catch (err: any) {
       console.error('Withdrawal error:', err);
       toast.error('Cash out failed: ' + (err.message || 'Please check your bank details.'));
-    } finally {
-      setWithdrawing(false);
-    }
+    } finally { setWithdrawingCurrency(null); }
   };
 
   return (
@@ -117,18 +115,18 @@ export default function EarningsPage() {
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Earnings & Bank Payouts</h1>
             <p className="text-sm text-muted-foreground">
-              Direct disbursements to your verified local bank account via Paystack Transfer API.
+              Withdraw your available balance, per currency, to your verified bank account via Paystack Transfer.
             </p>
           </div>
           <div className="flex items-center gap-2">
             <Button
               className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs"
               size="sm"
-              disabled={withdrawing || Number(developer?.pending_balance || 0) <= 0}
-              onClick={handleWithdraw}
+              disabled={withdrawingCurrency !== null || Number(ghsBalance.available) <= 0}
+              onClick={() => handleWithdraw('GHS', Number(ghsBalance.available))}
             >
               <ArrowDownRight className="w-4 h-4 mr-1.5" />
-              {withdrawing ? 'Processing Cash Out...' : `Cash Out (${formatCurrency(developer?.pending_balance || 0, 'GHS')})`}
+              {withdrawingCurrency === 'GHS' ? 'Processing Cash Out...' : `Cash Out GHS (${formatCurrency(ghsBalance.available, 'GHS')})`}
             </Button>
             <Button variant="outline" size="sm" onClick={exportPayouts}>
               <Download className="w-4 h-4 mr-1.5" />
@@ -146,11 +144,18 @@ export default function EarningsPage() {
                 <Clock className="w-3.5 h-3.5 text-amber-400" />
               </CardDescription>
               <CardTitle className="text-2xl font-bold font-mono text-emerald-400">
-                {formatCurrency(developer?.pending_balance || 0, 'GHS')}
+                {formatCurrency(ghsBalance.available, 'GHS')}
               </CardTitle>
             </CardHeader>
-            <CardContent className="px-4 pb-4 pt-0">
-              <span className="text-[11px] text-muted-foreground">Tap Cash Out to transfer to bank</span>
+            <CardContent className="px-4 pb-4 pt-0 space-y-0.5">
+              <span className="text-[11px] text-muted-foreground block">
+                Reserved (payout in flight): {formatCurrency(ghsBalance.reserved, 'GHS')}
+              </span>
+              {otherBalances.map((b) => (
+                <span key={b.currency} className="text-[11px] text-muted-foreground block">
+                  {b.currency} available: {formatCurrency(b.available, b.currency)} · reserved {formatCurrency(b.reserved, b.currency)}
+                </span>
+              ))}
             </CardContent>
           </Card>
 
@@ -161,11 +166,16 @@ export default function EarningsPage() {
                 <TrendingUp className="w-3.5 h-3.5 text-primary" />
               </CardDescription>
               <CardTitle className="text-2xl font-bold font-mono">
-                {formatCurrency(developer?.total_earned || 0, 'GHS')}
+                {formatCurrency(ghsBalance.total_earned, 'GHS')}
               </CardTitle>
             </CardHeader>
-            <CardContent className="px-4 pb-4 pt-0">
-              <span className="text-[11px] text-muted-foreground">Lifetime platform net</span>
+            <CardContent className="px-4 pb-4 pt-0 space-y-0.5">
+              <span className="text-[11px] text-muted-foreground block">Lifetime platform net (GHS)</span>
+              {otherBalances.map((b) => (
+                <span key={b.currency} className="text-[11px] text-muted-foreground block">
+                  {b.currency}: {formatCurrency(b.total_earned, b.currency)}
+                </span>
+              ))}
             </CardContent>
           </Card>
 
@@ -176,11 +186,14 @@ export default function EarningsPage() {
                 <ArrowDownRight className="w-3.5 h-3.5 text-emerald-400" />
               </CardDescription>
               <CardTitle className="text-2xl font-bold font-mono">
-                {formatCurrency(totalPaidOut, 'GHS')}
+                {formatCurrency(paidOutByCurrency['GHS'] || 0, 'GHS')}
               </CardTitle>
             </CardHeader>
-            <CardContent className="px-4 pb-4 pt-0">
-              <span className="text-[11px] text-muted-foreground">Received into bank account</span>
+            <CardContent className="px-4 pb-4 pt-0 space-y-0.5">
+              <span className="text-[11px] text-muted-foreground block">Received into bank account (GHS)</span>
+              {Object.entries(paidOutByCurrency).filter(([c]) => c !== 'GHS').map(([c, v]) => (
+                <span key={c} className="text-[11px] text-muted-foreground block">{c}: {formatCurrency(v, c)}</span>
+              ))}
             </CardContent>
           </Card>
 
@@ -191,7 +204,7 @@ export default function EarningsPage() {
                 <DollarSign className="w-3.5 h-3.5 text-blue-400" />
               </CardDescription>
               <CardTitle className="text-2xl font-bold font-mono">
-                {developer?.commission_rate || 3.0}%
+                {tierRate}%
               </CardTitle>
             </CardHeader>
             <CardContent className="px-4 pb-4 pt-0">
@@ -199,6 +212,21 @@ export default function EarningsPage() {
             </CardContent>
           </Card>
         </div>
+
+        {otherBalances.filter((b) => Number(b.available) > 0).length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {otherBalances.filter((b) => Number(b.available) > 0).map((b) => (
+              <Button key={b.currency} size="sm" variant="outline"
+                disabled={withdrawingCurrency !== null}
+                onClick={() => handleWithdraw(b.currency, Number(b.available))}>
+                {withdrawingCurrency === b.currency ? 'Processing...' : `Cash Out ${b.currency} (${formatCurrency(b.available, b.currency)})`}
+              </Button>
+            ))}
+            <span className="text-[11px] text-muted-foreground">
+              Your payout bank is a {developer?.bank_name || 'local'} account — non-GHS payouts depend on Paystack supporting that currency to your bank.
+            </span>
+          </div>
+        )}
 
         {/* How payouts work info banner */}
         <div className="p-4 rounded-xl bg-card border border-border/60 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
@@ -209,7 +237,7 @@ export default function EarningsPage() {
                 How Paystack Single-Account Payouts Work:
               </p>
               <p className="text-muted-foreground">
-                When a client pays your GHS 500 invoice, Paystack charges 1.5% (~GHS {examplePaystackFee.toFixed(2)}). The platform deducts your {developer?.plan || 'FREE'} tier commission ({tierRate}% = GHS {examplePlatformFee.toFixed(2)}). The remaining GHS {exampleNet.toFixed(2)} is credited immediately to your Pending Balance and batched directly into your bank: <strong>{developer?.bank_account_number ? `${developer.bank_name} (••••${developer.bank_account_number.slice(-4)})` : 'Not set'}</strong>.
+                When a client pays your GHS 500 invoice, Paystack charges 1.5% (~GHS {examplePaystackFee.toFixed(2)}). The platform deducts your {developer?.plan || 'FREE'} tier commission ({tierRate}% = GHS {examplePlatformFee.toFixed(2)}). The remaining GHS {exampleNet.toFixed(2)} is credited to your available balance, which you withdraw to your bank: <strong>{developer?.bank_account_number ? `${developer.bank_name} (••••${developer.bank_account_number.slice(-4)})` : 'Not set'}</strong>.
               </p>
             </div>
           </div>
@@ -220,7 +248,7 @@ export default function EarningsPage() {
           <CardHeader className="pb-3">
             <CardTitle className="text-lg">Bank Payout Transfers</CardTitle>
             <CardDescription>
-              Automated Paystack transfer transactions initiated to your bank account.
+              Paystack transfer transactions initiated to your bank account.
             </CardDescription>
           </CardHeader>
           <CardContent className="p-0">
@@ -240,7 +268,7 @@ export default function EarningsPage() {
                   {payouts.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="py-10 text-center text-muted-foreground">
-                        No payouts completed yet. Payouts are executed by platform admin when your balance is above threshold.
+                        No payouts yet. When your available balance is above zero, tap Cash Out to withdraw it.
                       </td>
                     </tr>
                   ) : (

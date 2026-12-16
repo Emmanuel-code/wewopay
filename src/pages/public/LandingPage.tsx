@@ -49,7 +49,7 @@ const FEATURES = [
   {
     icon: BarChart3,
     title: 'Revenue Dashboard',
-    desc: 'See gross revenue, commission breakdowns, pending payouts, and client health all in one place.',
+    desc: 'See gross revenue, commission breakdowns, available balances per currency, and client health all in one place.',
     color: 'text-pink-400',
     bg: 'bg-pink-500/10 border-pink-500/20',
   },
@@ -100,7 +100,7 @@ const STEPS = [
   { step: '01', title: 'Create your account', desc: 'Sign up and complete the 2-minute onboarding to link your bank account.' },
   { step: '02', title: 'Set up a billing project', desc: 'Define your service, pricing, billing cycle, and cancellation policy.' },
   { step: '03', title: 'Add clients & share links', desc: 'Add client details and share their unique payment link via email or WhatsApp.' },
-  { step: '04', title: 'Get paid automatically', desc: 'Clients pay via Paystack. Funds hit your bank after the owner processes payouts.' },
+  { step: '04', title: 'Withdraw to your bank', desc: 'Clients pay via Paystack. Released funds land in your available balance — withdraw them to your bank when you choose.' },
 ];
 
 export default function LandingPage() {
@@ -415,7 +415,7 @@ export default function LandingPage() {
           </div>
           <div className="grid md:grid-cols-3 gap-5 mt-12">
             {[
-              { icon: Shield, title: 'Escrow on every milestone', desc: 'Client funds are locked until you deliver and they approve. No more working on trust alone.' },
+              { icon: Shield, title: 'Escrow on every milestone', desc: 'Milestone funds are held in Wewopay\'s Paystack balance until you deliver and the client approves, then credited to your available balance. No more working on trust alone.' },
               { icon: Send, title: 'Clients pay without an account', desc: 'One link, no signup, no friction. If paying is easy, paying happens.' },
               { icon: DollarSign, title: 'Payouts straight to your bank', desc: 'GHS, NGN and USD via Paystack. No registered company required.' },
             ].map((item) => (
@@ -457,10 +457,14 @@ export default function LandingPage() {
             can get paid on autopilot, without a company.
           </p>
           <p className="text-white/60 text-lg leading-relaxed max-w-2xl mx-auto mt-5">
-            WewoPay is an automated milestone escrow and developer payment
-            platform: developers create retainer plans, collect client payments
-            via Paystack, and receive payouts straight to their bank — in GHS,
-            NGN and USD, with no registered company required.
+            WewoPay is a milestone escrow and developer payment platform:
+            developers create retainer plans or escrow milestones, collect
+            client payments via Paystack, and withdraw released funds to
+            their bank — in GHS, NGN and USD, with no registered company
+            required. Milestone funds are held in Wewopay's Paystack balance
+            until the client approves delivery or a dispute is resolved;
+            Wewopay is not a bank or a licensed escrow agent. On release,
+            the actual Paystack fee and your platform commission are deducted.
           </p>
         </div>
       </section>

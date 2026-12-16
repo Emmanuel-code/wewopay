@@ -18,7 +18,7 @@ export const EMAIL_TEMPLATES = {
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #111;">
         <h2 style="color: #4f46e5;">Welcome to wewopay, ${data.developerName}!</h2>
         <p>Your developer billing account is live. You can now create projects, configure client retainers, and disburse all client funds directly to your bank account via Paystack.</p>
-        <p>Remember to complete bank verification so your pending balance can be settled seamlessly.</p>
+        <p>Remember to complete bank verification so you can withdraw your available balance to your bank.</p>
       </div>
     `,
   }),
@@ -35,7 +35,7 @@ export const EMAIL_TEMPLATES = {
             Review & Pay with Paystack
           </a>
         </div>
-        <p style="font-size: 12px; color: #666;">Payments are handled securely via Paystack single-account escrow.</p>
+        <p style="font-size: 12px; color: #666;">Payments are processed via Paystack. For escrow milestones, funds are held in Wewopay's Paystack balance until you approve delivery.</p>
       </div>
     `,
   }),
@@ -84,7 +84,7 @@ export const EMAIL_TEMPLATES = {
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #111;">
         <h2 style="color: #10b981;">Payout on its way!</h2>
         <p>Hi ${data.developerName},</p>
-        <p>A transfer of <strong>${data.amount}</strong> has been dispatched to your verified local bank account via Paystack Transfer API.</p>
+        <p>A transfer of <strong>${data.amount}</strong> has been submitted to Paystack for your verified bank account. It is complete once Paystack confirms it.</p>
       </div>
     `,
   }),

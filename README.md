@@ -3,7 +3,7 @@
   <img src="public/images/logo/Logo.png" alt="WewoPay Logo" width="120" style="border-radius: 16px; margin-bottom: 16px;" />
 
   # WewoPay
-  ### Automated Developer Escrow & Milestone Payment Platform
+  ### Milestone Escrow & Developer Payment Platform
 
   [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
   [![React](https://img.shields.io/badge/React-18-61dafb?logo=react)](https://react.dev/)
@@ -14,7 +14,7 @@
   [![Tailwind CSS](https://img.shields.io/badge/TailwindCSS-v3-38b2ac?logo=tailwind-css)](https://tailwindcss.com/)
 
   <p align="center">
-    WewoPay eliminates payment friction, scope creep, and trust deficits between software engineers, agencies, and their clients through automated milestone escrows, zero-friction client portals, and automated recurring billing.
+    WewoPay eliminates payment friction, scope creep, and trust deficits between software engineers, agencies, and their clients through milestone escrow, zero-friction client portals, and recurring billing.
   </p>
 
 </div>
@@ -44,17 +44,17 @@ Freelancers and digital agencies frequently face delayed payouts, unapproved sco
 **WewoPay** solves this through a single-account Paystack gateway architecture:
 1. **Developers** structure contracts into clear deliverable milestones with defined pricing and timelines.
 2. **Clients** receive tokenized checkout and portal links requiring **no registration or login**.
-3. **Funds** are deposited into secure escrow and automatically credited to the developer's verified balance upon client approval.
+3. **Funds** for a milestone are held in Wewopay's Paystack balance until the client approves delivery (or a dispute is resolved), then credited to the developer's available balance — minus the actual Paystack fee and platform commission — for withdrawal to their bank. Wewopay is not a bank or a licensed escrow agent.
 
 ---
 
 ## ✨ Key Features
 
-- **🛡️ Milestone Escrow Engine**: Lock client payments in escrow until deliverables are submitted, reviewed, and formally signed off.
+- **🛡️ Milestone Escrow**: Client milestone payments are held in Wewopay's Paystack balance until deliverables are submitted and the client approves, or a dispute is resolved (release to developer or refund to client).
 - **🔗 Frictionless Client Portal**: Clients review progress, download receipts, and authorize stage releases without creating an account.
 - **💳 Multi-Channel Checkout**: Credit/debit cards, instant bank transfers, and USSD via 256-bit encrypted Paystack checkout.
 - **🔄 Recurring SaaS & Retainer Subscriptions**: Built-in support for monthly, quarterly, and annual maintenance retainers with dunning retries.
-- **💸 Automated Payouts**: Verified developer payouts disbursed directly to local bank accounts via the Paystack Transfer API.
+- **💸 Payouts**: Developers withdraw their available balance per currency to a verified bank account via the Paystack Transfer API; a payout is complete only once Paystack confirms it.
 - **⚖️ Platform Administration**: Super-admin panel for commission rate controls, audit trails, and platform-wide transaction oversight.
 
 ---

@@ -1,122 +1,132 @@
 import React, { useEffect, useState } from 'react';
 import AdminLayout from '@/components/layouts/AdminLayout';
 import { supabase } from '@/db/supabase';
-import { Developer, Payout } from '@/types/types';
-import { formatCurrency, formatDate } from '@/utils/paystack';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
+import { Developer, DeveloperBalance, Milestone } from '@/types/types';
+import { formatCurrency } from '@/utils/paystack';
+import { extractFunctionError } from '@/utils/payoutService';
+import { MilestoneStatusBadge } from '@/components/dashboard/MilestonesPanel';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Send, CheckCircle2, Clock, AlertTriangle, ArrowRight, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
+interface QueueRow extends DeveloperBalance {
+  developer?: Developer;
+}
+interface DisputedRow extends Milestone {
+  project?: { name: string; currency: string };
+  client?: { name: string; email: string };
+}
+
 export default function AdminPayoutsQueuePage() {
-  const [developers, setDevelopers] = useState<Developer[]>([]);
+  const [rows, setRows] = useState<QueueRow[]>([]);
+  const [disputed, setDisputed] = useState<DisputedRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [processingId, setProcessingId] = useState<string | null>(null);
+  const [processingKey, setProcessingKey] = useState<string | null>(null);
   const [batchProcessing, setBatchProcessing] = useState(false);
 
   const loadQueue = async () => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
-        .from('developers')
-        .select('*')
-        .gt('pending_balance', 0)
-        .order('pending_balance', { ascending: false });
-
-      if (error) throw error;
-      setDevelopers((data as Developer[]) || []);
-    } catch (err) {
-      console.error(err);
+      const [balRes, dispRes] = await Promise.all([
+        supabase
+          .from('developer_balances')
+          .select('*, developer:developers(*)')
+          .gt('available', 0)
+          .order('available', { ascending: false }),
+        supabase
+          .from('milestones')
+          .select('*, project:projects(name, currency), client:clients(name, email)')
+          .eq('status', 'DISPUTED')
+          .order('created_at', { ascending: true }),
+      ]);
+      if (balRes.error) throw balRes.error;
+      setRows((balRes.data as QueueRow[]) || []);
+      if (!dispRes.error) setDisputed((dispRes.data as DisputedRow[]) || []);
+    } catch (err: any) {
+      toast.error('Could not load payout queue: ' + err.message);
     } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => {
-    loadQueue();
-  }, []);
+  useEffect(() => { loadQueue(); }, []);
 
-  const handleExecutePayout = async (dev: Developer) => {
+  // Edge Function only — no RPC/direct-insert fallbacks. A failure pays nothing.
+  const handleExecutePayout = async (row: QueueRow): Promise<boolean> => {
+    const dev = row.developer;
+    if (!dev) return false;
     if (!dev.bank_verified) {
       toast.error(`${dev.name}'s bank account is not verified yet!`);
-      return;
+      return false;
     }
-
+    const key = `${row.developer_id}-${row.currency}`;
     try {
-      setProcessingId(dev.id);
-
-      const payoutAmount = Number(dev.pending_balance);
-      const transferCode = `TRF_${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
-      const transferId = `ID_${Math.floor(100000 + Math.random() * 900000)}`;
-
-      // 1. Try invoking disburse-payout Edge Function (executes Paystack Transfer API)
-      const { data: funcData, error: funcErr } = await supabase.functions.invoke('disburse-payout', {
-        body: { developerId: dev.id },
+      setProcessingKey(key);
+      const { data, error } = await supabase.functions.invoke('disburse-payout', {
+        body: { developerId: row.developer_id, currency: row.currency, idempotency_key: crypto.randomUUID() },
       });
-
-      if (funcErr || !funcData?.success) {
-        // Fallback to direct atomic RPC disbursement
-        const { error: rpcErr } = await supabase.rpc('execute_developer_payout', {
-          p_developer_id: dev.id,
-          p_transfer_code: transferCode,
-          p_transfer_id: transferId,
-        });
-
-        if (rpcErr) {
-          // Direct update fallback if migration RPC not yet applied in remote Supabase
-          const { error: pErr } = await supabase.from('payouts').insert({
-            developer_id: dev.id,
-            amount: payoutAmount,
-            currency: 'GHS',
-            paystack_transfer_code: transferCode,
-            paystack_transfer_id: transferId,
-            status: 'SUCCESS',
-            completed_at: new Date().toISOString(),
-          });
-          if (pErr) throw pErr;
-
-          await supabase
-            .from('developers')
-            .update({
-              pending_balance: 0,
-            })
-            .eq('id', dev.id);
-        }
-      }
-
+      if (error) throw new Error(await extractFunctionError(error));
+      if (!data?.success) throw new Error(data?.error || 'Payout failed');
       toast.success(
-        `Disbursed ${formatCurrency(payoutAmount, 'GHS')} to ${dev.name} (${dev.bank_name}) via Paystack Transfer API!`
+        data.status === 'SUCCESS'
+          ? `Paid ${formatCurrency(data.amount ?? row.available, data.currency || row.currency)} to ${dev.name} (${dev.bank_name}).`
+          : `${formatCurrency(data.amount ?? row.available, data.currency || row.currency)} for ${dev.name} reserved, awaiting Paystack confirmation — not yet in their bank.`
       );
-      await loadQueue();
+      return true;
     } catch (err: any) {
       toast.error('Payout failed: ' + err.message);
+      return false;
     } finally {
-      setProcessingId(null);
+      setProcessingKey(null);
     }
   };
 
   const handlePayAllVerified = async () => {
-    const verifiedDevs = developers.filter((d) => d.bank_verified && d.pending_balance > 0);
-    if (verifiedDevs.length === 0) {
-      toast.error('No verified developers with pending balance.');
-      return;
+    const verified = rows.filter((r) => r.developer?.bank_verified);
+    if (verified.length === 0) { toast.error('No verified developers with an available balance.'); return; }
+    setBatchProcessing(true);
+    let paid = 0;
+    for (const row of verified) {
+      if (await handleExecutePayout(row)) paid += 1;
     }
+    setBatchProcessing(false);
+    toast.info(`Batch complete: ${paid}/${verified.length} payouts submitted.`);
+    await loadQueue();
+  };
 
+  const resolveDispute = async (m: DisputedRow, outcome: 'RELEASE' | 'REFUND') => {
+    setProcessingKey(`dispute-${m.id}`);
     try {
-      setBatchProcessing(true);
-      for (const dev of verifiedDevs) {
-        await handleExecutePayout(dev);
+      if (outcome === 'RELEASE') {
+        const { data, error } = await supabase.rpc('admin_resolve_dispute', {
+          p_milestone_id: m.id,
+          p_outcome: 'RELEASE',
+        });
+        if (error) throw error;
+        if (data && data.success === false) throw new Error(data.error || 'Resolution was not confirmed');
+        toast.success(`Dispute resolved: ${formatCurrency(m.amount, m.currency)} released to the developer's available balance.`);
+      } else {
+        const { data, error } = await supabase.functions.invoke('refund-milestone', {
+          body: { milestone_id: m.id },
+        });
+        if (error) throw new Error(await extractFunctionError(error));
+        if (!data?.success) throw new Error(data?.error || 'Refund failed');
+        toast.success(`Milestone refunded to the client (${formatCurrency(m.amount, m.currency)}).`);
       }
-      toast.success(`Batch payout completed for ${verifiedDevs.length} developers!`);
+      await loadQueue();
     } catch (err: any) {
-      toast.error('Batch payout encountered an error');
+      toast.error('Could not resolve dispute: ' + err.message);
     } finally {
-      setBatchProcessing(false);
+      setProcessingKey(null);
     }
   };
 
-  const totalOwed = developers.reduce((acc, d) => acc + Number(d.pending_balance || 0), 0);
+  const owedByCurrency = rows.reduce<Record<string, number>>((acc, r) => {
+    acc[r.currency] = (acc[r.currency] || 0) + Number(r.available || 0);
+    return acc;
+  }, {});
 
   return (
     <AdminLayout>
@@ -125,44 +135,42 @@ export default function AdminPayoutsQueuePage() {
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Pending Payout Queue</h1>
             <p className="text-sm text-muted-foreground">
-              Review and dispatch pending developer balances via Paystack Transfer API.
+              Available developer balances per currency, disbursed via the disburse-payout function (Paystack Transfer).
             </p>
           </div>
           <Button
             className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
-            disabled={batchProcessing || developers.length === 0}
+            disabled={batchProcessing || rows.length === 0}
             onClick={handlePayAllVerified}
           >
             {batchProcessing ? (
-              <>
-                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                Dispatching Transfers...
-              </>
+              <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Dispatching Transfers...</>
             ) : (
               'Pay All Verified Developers'
             )}
           </Button>
         </div>
 
-        {/* Total Owed Banner */}
         <div className="p-4 rounded-xl bg-card border border-border/60 flex items-center justify-between">
           <div>
-            <span className="text-xs text-muted-foreground block">Total Pending in Queue</span>
+            <span className="text-xs text-muted-foreground block">Total Available in Queue (per currency)</span>
             <span className="text-2xl font-bold font-mono text-emerald-400">
-              {formatCurrency(totalOwed, 'GHS')}
+              {Object.keys(owedByCurrency).length === 0
+                ? formatCurrency(0, 'GHS')
+                : Object.entries(owedByCurrency).map(([c, v]) => formatCurrency(v, c)).join(' · ')}
             </span>
           </div>
           <span className="text-xs text-muted-foreground">
-            {developers.length} developer{developers.length > 1 ? 's' : ''} awaiting settlement
+            {rows.length} balance{rows.length === 1 ? '' : 's'} awaiting settlement
           </span>
         </div>
 
-        {/* Queue Table */}
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="text-lg">Developers Awaiting Transfer</CardTitle>
             <CardDescription>
-              Transfers are executed directly into each developer's verified bank account using single-account Paystack recipient codes.
+              One row per developer and currency. PROCESSING means the balance is reserved and
+              Paystack confirmation is still pending — it is not yet in the developer's bank.
             </CardDescription>
           </CardHeader>
           <CardContent className="p-0">
@@ -171,66 +179,107 @@ export default function AdminPayoutsQueuePage() {
                 <thead className="border-b border-border/60 bg-muted/30 text-xs text-muted-foreground">
                   <tr>
                     <th className="py-3 px-4 font-medium whitespace-nowrap">Developer</th>
-                    <th className="py-3 px-4 font-medium whitespace-nowrap">Pending Balance</th>
+                    <th className="py-3 px-4 font-medium whitespace-nowrap">Available Balance</th>
+                    <th className="py-3 px-4 font-medium whitespace-nowrap">Reserved</th>
                     <th className="py-3 px-4 font-medium whitespace-nowrap">Bank & Account</th>
-                    <th className="py-3 px-4 font-medium whitespace-nowrap">Paystack Recipient</th>
                     <th className="py-3 px-4 font-medium whitespace-nowrap">Status</th>
                     <th className="py-3 px-4 font-medium whitespace-nowrap text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/40 text-xs">
-                  {developers.length === 0 ? (
+                  {loading ? (
+                    <tr><td colSpan={6} className="py-10 text-center text-muted-foreground">Loading queue…</td></tr>
+                  ) : rows.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="py-10 text-center text-muted-foreground">
                         No pending payouts in queue! All developer balances are settled.
                       </td>
                     </tr>
                   ) : (
-                    developers.map((dev) => (
-                      <tr key={dev.id} className="hover:bg-muted/20">
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          <p className="font-semibold text-foreground">{dev.name}</p>
-                          <p className="text-muted-foreground text-[11px]">{dev.email}</p>
-                        </td>
-                        <td className="py-3 px-4 font-mono font-bold text-emerald-400 whitespace-nowrap">
-                          {formatCurrency(dev.pending_balance, 'GHS')}
-                        </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          <p className="font-medium text-foreground">{dev.bank_name || 'No bank'}</p>
-                          <p className="text-muted-foreground text-[11px]">
-                            {dev.bank_account_number ? `••••${dev.bank_account_number.slice(-4)}` : '—'}
-                          </p>
-                        </td>
-                        <td className="py-3 px-4 font-mono text-muted-foreground whitespace-nowrap">
-                          {dev.paystack_recipient_code || 'Not generated'}
-                        </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          {dev.bank_verified ? (
-                            <Badge className="bg-emerald-500/20 text-emerald-400 text-[10px]">
-                              Verified
-                            </Badge>
-                          ) : (
-                            <Badge variant="destructive" className="text-[10px]">
-                              Unverified
-                            </Badge>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap">
-                          <Button
-                            size="sm"
-                            className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold h-8 text-xs"
-                            disabled={!dev.bank_verified || processingId === dev.id}
-                            onClick={() => handleExecutePayout(dev)}
-                          >
-                            {processingId === dev.id ? 'Transferring...' : 'Pay Out'}
-                          </Button>
-                        </td>
-                      </tr>
-                    ))
+                    rows.map((row) => {
+                      const dev = row.developer;
+                      const key = `${row.developer_id}-${row.currency}`;
+                      return (
+                        <tr key={key} className="hover:bg-muted/20">
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <p className="font-semibold text-foreground">{dev?.name || row.developer_id}</p>
+                            <p className="text-muted-foreground text-[11px]">{dev?.email}</p>
+                          </td>
+                          <td className="py-3 px-4 font-mono font-bold text-emerald-400 whitespace-nowrap">
+                            {formatCurrency(row.available, row.currency)}
+                          </td>
+                          <td className="py-3 px-4 font-mono text-muted-foreground whitespace-nowrap">
+                            {formatCurrency(row.reserved, row.currency)}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <p className="font-medium text-foreground">{dev?.bank_name || 'No bank'}</p>
+                            <p className="text-muted-foreground text-[11px]">
+                              {dev?.bank_account_number ? `••••${dev.bank_account_number.slice(-4)}` : '—'}
+                            </p>
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            {dev?.bank_verified ? (
+                              <Badge className="bg-emerald-500/20 text-emerald-400 text-[10px]">Verified</Badge>
+                            ) : (
+                              <Badge variant="destructive" className="text-[10px]">Unverified</Badge>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <Button
+                              size="sm"
+                              className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold h-8 text-xs"
+                              disabled={!dev?.bank_verified || processingKey === key}
+                              onClick={async () => { if (await handleExecutePayout(row)) await loadQueue(); }}
+                            >
+                              {processingKey === key ? 'Transferring...' : `Pay Out ${row.currency}`}
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
             </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-lg">Disputed Milestones</CardTitle>
+            <CardDescription>
+              Held milestone funds under dispute. Release credits the developer's available
+              balance; Refund returns the money to the client via Paystack.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {disputed.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No disputed milestones.</p>
+            ) : (
+              disputed.map((m) => (
+                <div key={m.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl border border-border/40 bg-muted/20">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-semibold text-sm">{m.title}</span>
+                      <MilestoneStatusBadge status={m.status} />
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {m.project?.name || 'Project'} · {m.client?.name || 'Client'} ({m.client?.email || ''})
+                    </p>
+                    {m.dispute_reason && <p className="text-xs text-rose-400 mt-1">Dispute: {m.dispute_reason}</p>}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono font-bold text-sm">{formatCurrency(m.amount, m.currency)}</span>
+                    <Button size="sm" disabled={processingKey === `dispute-${m.id}`} onClick={() => resolveDispute(m, 'RELEASE')}>
+                      Release to developer
+                    </Button>
+                    <Button size="sm" variant="outline" disabled={processingKey === `dispute-${m.id}`} onClick={() => resolveDispute(m, 'REFUND')}>
+                      Refund client
+                    </Button>
+                  </div>
+                </div>
+              ))
+            )}
           </CardContent>
         </Card>
       </div>

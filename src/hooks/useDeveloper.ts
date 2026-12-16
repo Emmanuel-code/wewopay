@@ -61,9 +61,16 @@ export function useDeveloper() {
 
   const updateDeveloper = async (updates: Partial<Developer>) => {
     if (!developer?.id) return { error: new Error('No developer found') };
+    // Defense in depth: protected fields are server-managed only (plan and
+    // commission via verified payment/admin RPC, balances via ledger,
+    // bank verification via the verify-bank-recipient Edge Function).
+    const PROTECTED = ['plan', 'commission_rate', 'pending_balance', 'total_earned',
+      'bank_verified', 'paystack_recipient_code', 'plan_expires_at'] as const;
+    const safeUpdates: Partial<Developer> = { ...updates };
+    for (const key of PROTECTED) delete safeUpdates[key];
     const { data, error } = await supabase
       .from('developers')
-      .update(updates)
+      .update(safeUpdates)
       .eq('id', developer.id)
       .select()
       .single();

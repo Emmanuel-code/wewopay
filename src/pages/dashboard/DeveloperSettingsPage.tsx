@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import DashboardLayout from '@/components/layouts/DashboardLayout';
 import { useDeveloper } from '@/hooks/useDeveloper';
-import { GHANA_BANKS } from '@/utils/paystack';
+import { GHANA_BANKS, effectiveCommissionRate, isPlanExpired, formatDate } from '@/utils/paystack';
+import { extractFunctionError } from '@/utils/payoutService';
 import { supabase } from '@/db/supabase';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -13,7 +14,7 @@ import { Building, ShieldAlert, Sparkles, CheckCircle2, Save, Loader2, ArrowRigh
 import { toast } from 'sonner';
 
 export default function DeveloperSettingsPage() {
-  const { developer, updateDeveloper } = useDeveloper();
+  const { developer, updateDeveloper, refreshDeveloper } = useDeveloper();
 
   // Profile Form
   const [businessName, setBusinessName] = useState(developer?.business_name || '');
@@ -58,139 +59,84 @@ export default function DeveloperSettingsPage() {
   };
 
   const handleVerifyAndUpdateBank = async () => {
-    if (!accountNumber) {
-      toast.error('Enter bank account number');
-      return;
-    }
-    if (!selectedBank) {
-      toast.error('Select your bank');
-      return;
-    }
+    if (!accountNumber) { toast.error('Enter bank account number'); return; }
+    if (!selectedBank) { toast.error('Select your bank'); return; }
     setVerifyingBank(true);
     try {
-      let resolvedName = `${developer?.name?.toUpperCase() || 'DEVELOPER'} ENTERPRISE / ${selectedBank?.name.toUpperCase()}`;
-
-      // Call Supabase resolve-bank Edge Function
-      const { data: resData, error: funcErr } = await supabase.functions.invoke('resolve-bank', {
-        body: { accountNumber: accountNumber.trim(), bankCode: selectedBankCode },
+      // Server-side only: the Edge Function resolves the account with
+      // Paystack, creates the transfer recipient, and saves the verified
+      // bank details. The client never writes bank_verified/recipient.
+      const { data, error } = await supabase.functions.invoke('verify-bank-recipient', {
+        body: { bank_code: selectedBankCode, bank_name: selectedBank.name, account_number: accountNumber.trim() },
       });
-
-      if (!funcErr && resData?.status && resData?.data?.account_name) {
-        resolvedName = resData.data.account_name;
-      }
-
-      setAccountName(resolvedName);
-      const recipientCode = `RCP_${Math.random().toString(36).substring(2, 9).toUpperCase()}`;
-
-      await updateDeveloper({
-        bank_name: selectedBank?.name ?? null,
-        bank_code: selectedBankCode,
-        bank_account_number: accountNumber.trim(),
-        bank_account_name: resolvedName,
-        bank_verified: true,
-        paystack_recipient_code: recipientCode,
-      });
-
-      toast.success(`Bank account verified for: ${resolvedName}`);
+      if (error) throw new Error(await extractFunctionError(error));
+      if (!data?.success || !data?.account_name) throw new Error(data?.error || 'Bank verification failed');
+      setAccountName(data.account_name);
+      await refreshDeveloper();
+      toast.success(`Bank account verified for: ${data.account_name}`);
     } catch (err: any) {
       toast.error('Verification failed: ' + (err.message || 'Please check details'));
-    } finally {
-      setVerifyingBank(false);
-    }
+    } finally { setVerifyingBank(false); }
   };
 
   const [upgradingPlan, setUpgradingPlan] = useState<string | null>(null);
 
-  // Live in-app subscription upgrade via Paystack inline checkout
-  const handleUpgradePlan = async (targetPlan: 'PRO' | 'BUSINESS', amount: number, rate: number) => {
-    toast.loading(`Opening ${targetPlan} checkout...`, { id: 'plan-upgrade' });
+  // Plan upgrade via Paystack popup; the plan only changes after the
+  // verify-plan-payment Edge Function confirms the charge server-side.
+  const handleUpgradePlan = async (targetPlan: 'PRO' | 'BUSINESS', amount: number) => {
+    if (!developer) return;
+    const paystackKey = import.meta.env.VITE_PAYSTACK_PUBLIC_KEY;
+    if (!paystackKey || paystackKey.includes('xxxxxxxx')) {
+      toast.error('Plan upgrade is not configured: no Paystack public key found');
+      return;
+    }
+    setUpgradingPlan(targetPlan);
     try {
-      setUpgradingPlan(targetPlan);
-
-      const targetEmail = developer?.email || 'developer@wewopay.com';
-      const paystackKey = import.meta.env.VITE_PAYSTACK_PUBLIC_KEY;
-      const isRealKey = paystackKey && !paystackKey.includes('xxxxxxxx');
-      const reference = `PLAN_${targetPlan}_${Math.random().toString(36).substring(2, 9).toUpperCase()}_${Date.now()}`;
-
-      if (isRealKey && typeof window !== 'undefined') {
-        const loadPaystackScript = (): Promise<boolean> => {
-          return new Promise((resolve) => {
-            if ((window as any).PaystackPop) {
-              resolve(true);
-              return;
-            }
-            const script = document.createElement('script');
-            script.src = 'https://js.paystack.co/v1/inline.js';
-            script.async = true;
-            script.onload = () => resolve(true);
-            script.onerror = () => resolve(false);
-            document.head.appendChild(script);
-          });
-        };
-
-        const loaded = await loadPaystackScript();
-        toast.dismiss('plan-upgrade');
-
-        if (loaded && (window as any).PaystackPop) {
-          const handler = (window as any).PaystackPop.setup({
-            key: paystackKey,
-            email: targetEmail,
-            amount: Math.round(amount * 100), // In pesewas
-            currency: 'GHS',
-            ref: reference,
-            callback: (response: any) => {
-              updateDeveloper({
-                plan: targetPlan,
-                commission_rate: rate,
-              })
-                .then(() => {
-                  toast.success(`🎉 Upgraded to ${targetPlan} Plan! Commission lowered to ${rate}%.`);
-                })
-                .catch((e: any) => {
-                  toast.error('Failed to update plan status: ' + e.message);
-                })
-                .finally(() => {
-                  setUpgradingPlan(null);
-                });
-            },
-            onClose: () => {
-              setUpgradingPlan(null);
-              toast.info('Plan upgrade checkout closed');
-            },
-          });
-          handler.openIframe();
-          return;
-        }
-      }
-
-      // If test mode or popup not ready: simulate authorization
-      toast.dismiss('plan-upgrade');
-      await new Promise((r) => setTimeout(r, 600));
-      await updateDeveloper({
-        plan: targetPlan,
-        commission_rate: rate,
+      const loaded = await new Promise<boolean>((resolve) => {
+        if ((window as any).PaystackPop) return resolve(true);
+        const script = document.createElement('script');
+        script.src = 'https://js.paystack.co/v1/inline.js';
+        script.async = true;
+        script.onload = () => resolve(true);
+        script.onerror = () => resolve(false);
+        document.head.appendChild(script);
       });
-      toast.success(`🎉 Upgraded to ${targetPlan} Plan! Commission lowered to ${rate}%.`);
+      if (!loaded || !(window as any).PaystackPop) {
+        toast.error('Could not load Paystack checkout. Check your connection and try again.');
+        setUpgradingPlan(null);
+        return;
+      }
+      const reference = `PLAN_${targetPlan}_${crypto.randomUUID()}`;
+      const handler = (window as any).PaystackPop.setup({
+        key: paystackKey,
+        email: developer.email,
+        amount: Math.round(amount * 100),
+        currency: 'GHS',
+        ref: reference,
+        metadata: { kind: 'PLAN_UPGRADE', developer_id: developer.id, plan: targetPlan },
+        callback: (response: any) => {
+          const ref = response?.reference || reference;
+          supabase.functions.invoke('verify-plan-payment', { body: { reference: ref, plan: targetPlan } })
+            .then(async ({ data, error }) => {
+              if (error) throw new Error(await extractFunctionError(error));
+              if (!data?.success) throw new Error(data?.error || 'Plan payment could not be verified');
+              await refreshDeveloper();
+              toast.success(`Upgraded to ${targetPlan}. Your new commission rate now applies.`);
+            })
+            .catch((e: any) => toast.error('Plan upgrade verification failed: ' + e.message))
+            .finally(() => setUpgradingPlan(null));
+        },
+        onClose: () => { setUpgradingPlan(null); toast.info('Plan upgrade checkout closed'); },
+      });
+      handler.openIframe();
     } catch (err: any) {
-      toast.dismiss('plan-upgrade');
-      console.error('Plan upgrade error:', err);
       toast.error('Plan upgrade failed: ' + (err.message || 'Please try again'));
-    } finally {
       setUpgradingPlan(null);
     }
   };
 
-  const handleDowngradePlan = async () => {
-    try {
-      await updateDeveloper({
-        plan: 'FREE',
-        commission_rate: 3.0,
-      });
-      toast.success('Switched to Free plan. Commission is now 3.0%.');
-    } catch (err: any) {
-      toast.error('Failed to switch plan');
-    }
-  };
+  const planExpired = isPlanExpired(developer);
+  const effectiveRate = effectiveCommissionRate(developer);
 
   return (
     <DashboardLayout>
@@ -249,7 +195,7 @@ export default function DeveloperSettingsPage() {
               <div>
                 <CardTitle className="text-lg">Bank Account Details (Paystack Transfer)</CardTitle>
                 <CardDescription>
-                  Your earnings will be automatically paid out to this verified account.
+                  Withdraw your available balance to this verified account from Earnings.
                 </CardDescription>
               </div>
               {developer?.bank_verified && (
@@ -320,40 +266,41 @@ export default function DeveloperSettingsPage() {
             <CardTitle className="text-lg">Subscription Tier & Commission</CardTitle>
             <CardDescription>
               Lower your transaction commission fee by upgrading your monthly developer plan.
-              Plans can be managed directly below or upgraded via platform admin assistance.
+              Current effective rate: {effectiveRate}%{developer?.plan_expires_at ? ` · ${developer.plan} plan ${planExpired ? 'expired' : 'expires'} ${formatDate(developer.plan_expires_at)}` : ''}{planExpired ? ' — expired paid plans bill at the FREE 3% rate until renewed.' : ''}
             </CardDescription>
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div
                 className={`p-4 rounded-xl border ${
-                  developer?.plan === 'FREE' ? 'border-primary bg-primary/5' : 'border-border/60 bg-card'
+                  developer?.plan === 'FREE' || planExpired ? 'border-primary bg-primary/5' : 'border-border/60 bg-card'
                 } flex flex-col justify-between space-y-4`}
               >
                 <div>
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-sm">FREE</span>
-                    {developer?.plan === 'FREE' && (
-                      <Badge className="text-[10px]">Current</Badge>
+                    {(developer?.plan === 'FREE' || planExpired) && (
+                      <Badge className="text-[10px]">Current effective</Badge>
                     )}
                   </div>
                   <p className="text-2xl font-bold font-mono mt-2">GH₵ 0<span className="text-xs font-normal text-muted-foreground">/mo</span></p>
                   <p className="text-xs text-muted-foreground mt-1">3.0% platform commission per transaction</p>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={developer?.plan === 'FREE'}
-                  onClick={() => handleDowngradePlan()}
-                >
-                  {developer?.plan === 'FREE' ? 'Current Plan' : 'Downgrade'}
-                </Button>
+                <div className="space-y-1">
+                  <Button type="button" variant="outline" size="sm" disabled className="w-full">
+                    {developer?.plan === 'FREE' || planExpired ? 'Current effective plan' : 'Downgrade'}
+                  </Button>
+                  {developer?.plan !== 'FREE' && !planExpired && (
+                    <p className="text-[11px] text-muted-foreground">
+                      Paid plans run until {formatDate(developer?.plan_expires_at)}, then bill at FREE 3%. To change sooner, contact support.
+                    </p>
+                  )}
+                </div>
               </div>
 
               <div
                 className={`p-4 rounded-xl border ${
-                  developer?.plan === 'PRO' ? 'border-primary bg-primary/5' : 'border-border/60 bg-card'
+                  developer?.plan === 'PRO' && !planExpired ? 'border-primary bg-primary/5' : 'border-border/60 bg-card'
                 } flex flex-col justify-between space-y-4`}
               >
                 <div>
@@ -369,16 +316,18 @@ export default function DeveloperSettingsPage() {
                 <Button
                   type="button"
                   size="sm"
-                  variant={developer?.plan === 'PRO' ? 'outline' : 'default'}
-                  disabled={developer?.plan === 'PRO' || upgradingPlan === 'PRO'}
-                  onClick={() => handleUpgradePlan('PRO', 99, 1.5)}
+                  variant={developer?.plan === 'PRO' && !planExpired ? 'outline' : 'default'}
+                  disabled={(developer?.plan === 'PRO' && !planExpired) || upgradingPlan === 'PRO'}
+                  onClick={() => handleUpgradePlan('PRO', 99)}
                 >
                   {upgradingPlan === 'PRO' ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> Upgrading...
                     </>
-                  ) : developer?.plan === 'PRO' ? (
+                  ) : developer?.plan === 'PRO' && !planExpired ? (
                     'Current Plan'
+                  ) : developer?.plan === 'PRO' && planExpired ? (
+                    'Renew Pro (GH₵ 99)'
                   ) : (
                     'Upgrade to Pro (GH₵ 99)'
                   )}
@@ -387,7 +336,7 @@ export default function DeveloperSettingsPage() {
 
               <div
                 className={`p-4 rounded-xl border ${
-                  developer?.plan === 'BUSINESS' ? 'border-primary bg-primary/5' : 'border-border/60 bg-card'
+                  developer?.plan === 'BUSINESS' && !planExpired ? 'border-primary bg-primary/5' : 'border-border/60 bg-card'
                 } flex flex-col justify-between space-y-4`}
               >
                 <div>
@@ -403,16 +352,18 @@ export default function DeveloperSettingsPage() {
                 <Button
                   type="button"
                   size="sm"
-                  variant={developer?.plan === 'BUSINESS' ? 'outline' : 'default'}
-                  disabled={developer?.plan === 'BUSINESS' || upgradingPlan === 'BUSINESS'}
-                  onClick={() => handleUpgradePlan('BUSINESS', 299, 0.8)}
+                  variant={developer?.plan === 'BUSINESS' && !planExpired ? 'outline' : 'default'}
+                  disabled={(developer?.plan === 'BUSINESS' && !planExpired) || upgradingPlan === 'BUSINESS'}
+                  onClick={() => handleUpgradePlan('BUSINESS', 299)}
                 >
                   {upgradingPlan === 'BUSINESS' ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> Upgrading...
                     </>
-                  ) : developer?.plan === 'BUSINESS' ? (
+                  ) : developer?.plan === 'BUSINESS' && !planExpired ? (
                     'Current Plan'
+                  ) : developer?.plan === 'BUSINESS' && planExpired ? (
+                    'Renew Business (GH₵ 299)'
                   ) : (
                     'Upgrade to Business (GH₵ 299)'
                   )}

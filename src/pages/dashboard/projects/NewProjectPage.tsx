@@ -28,6 +28,7 @@ export default function NewProjectPage() {
   const [cancelLockMonths, setCancelLockMonths] = useState('3');
   const [cancelPolicy, setCancelPolicy] = useState('Cancel with 14-day notice after the initial 3 months lock-in period.');
   const [brandColor, setBrandColor] = useState('#3b82f6');
+  const [escrowEnabled, setEscrowEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -49,10 +50,9 @@ export default function NewProjectPage() {
     try {
       setSaving(true);
 
-      // Auto-generate Paystack Plan Code for recurring cycles
-      const paystackPlanCode = billingCycle !== 'ONE_TIME'
-        ? `PLN_${Math.random().toString(36).substring(2, 10).toUpperCase()}`
-        : null;
+      // No Paystack plan code is created here: recurring billing charges
+      // the client's saved authorization, and escrow projects are one-time
+      // milestone funding. paystack_plan_code stays null.
 
       const { data, error } = await supabase
         .from('projects')
@@ -61,14 +61,15 @@ export default function NewProjectPage() {
           name: name.trim(),
           description: description.trim() || null,
           currency,
-          billing_cycle: billingCycle,
+          billing_cycle: escrowEnabled ? 'ONE_TIME' : billingCycle,
+          escrow_enabled: escrowEnabled,
           amount: parseFloat(amount),
           trial_days: parseInt(trialDays, 10) || 0,
           client_can_cancel: clientCanCancel,
           cancel_lock_months: clientCanCancel ? (parseInt(cancelLockMonths, 10) || 0) : 0,
           cancel_policy: cancelPolicy.trim() || null,
           brand_color: brandColor,
-          paystack_plan_code: paystackPlanCode,
+          paystack_plan_code: null,
           is_active: true,
         })
         .select()
@@ -76,7 +77,7 @@ export default function NewProjectPage() {
 
       if (error) throw error;
 
-      toast.success('Project created and Paystack recurring plan registered!');
+      toast.success(escrowEnabled ? 'Escrow project created — add milestones and a client next.' : 'Project created!');
       navigate(`/dashboard/projects/${data.id}`);
     } catch (err: any) {
       console.error(err);
@@ -150,7 +151,7 @@ export default function NewProjectPage() {
 
                 <div className="space-y-2">
                   <Label>Billing Frequency</Label>
-                  <Select value={billingCycle} onValueChange={(v) => setBillingCycle(v as BillingCycle)}>
+                  <Select value={escrowEnabled ? 'ONE_TIME' : billingCycle} disabled={escrowEnabled} onValueChange={(v) => setBillingCycle(v as BillingCycle)}>
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
@@ -164,7 +165,7 @@ export default function NewProjectPage() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="amount">Amount ({currency})</Label>
+                  <Label htmlFor="amount">{escrowEnabled ? `Total contract value (${currency})` : `Amount (${currency})`}</Label>
                   <Input
                     id="amount"
                     type="number"
@@ -208,6 +209,22 @@ export default function NewProjectPage() {
                       className="font-mono text-sm"
                     />
                   </div>
+                </div>
+              </div>
+
+              {/* Milestone escrow */}
+              <div className="pt-4 border-t border-border/40">
+                <div className="flex items-center justify-between">
+                  <div className="space-y-0.5">
+                    <Label className="text-base">Milestone escrow</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Split the contract into milestones. The client funds each milestone up front;
+                      funds are held in Wewopay's Paystack balance and released to your available
+                      balance only after the client approves delivery (or a dispute is resolved).
+                      Escrow projects are one-time, not recurring.
+                    </p>
+                  </div>
+                  <Switch checked={escrowEnabled} onCheckedChange={setEscrowEnabled} />
                 </div>
               </div>
 

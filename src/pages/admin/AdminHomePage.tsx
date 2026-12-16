@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import AdminLayout from '@/components/layouts/AdminLayout';
 import { supabase } from '@/db/supabase';
-import { Developer, Payment } from '@/types/types';
+import { Developer, Payment, DeveloperBalance } from '@/types/types';
 import { formatCurrency, formatDate } from '@/utils/paystack';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -12,6 +12,7 @@ import { Loader2 } from 'lucide-react';
 export default function AdminHomePage() {
   const [developers, setDevelopers] = useState<Developer[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [balances, setBalances] = useState<DeveloperBalance[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -22,13 +23,15 @@ export default function AdminHomePage() {
     try {
       setLoading(true);
 
-      const [devRes, payRes] = await Promise.all([
+      const [devRes, payRes, balRes] = await Promise.all([
         supabase.from('developers').select('*'),
         supabase.from('payments').select('*, client:clients(name, email)'),
+        supabase.from('developer_balances').select('*'),
       ]);
 
       setDevelopers((devRes.data as Developer[]) || []);
       setPayments((payRes.data as Payment[]) || []);
+      setBalances((balRes.data as DeveloperBalance[]) || []);
     } catch (err) {
       console.error(err);
     } finally {
@@ -36,12 +39,30 @@ export default function AdminHomePage() {
     }
   };
 
-  // Metrics
-  const totalPlatformGross = payments.reduce((acc, p) => acc + Number(p.gross_amount || 0), 0);
-  const totalPlatformCommission = payments.reduce((acc, p) => acc + Number(p.platform_fee || 0), 0);
-  const totalPaystackFees = payments.reduce((acc, p) => acc + Number(p.paystack_fee || 0), 0);
-  const totalDeveloperNet = payments.reduce((acc, p) => acc + Number(p.developer_amount || 0), 0);
-  const totalPendingPayouts = developers.reduce((acc, d) => acc + Number(d.pending_balance || 0), 0);
+  // Metrics grouped per currency — never summed across currencies.
+  // Only SUCCESS payments count toward platform totals.
+  const groupByCurrency = (pick: (p: Payment) => number) =>
+    payments.filter((p) => p.status === 'SUCCESS').reduce<Record<string, number>>((acc, p) => {
+      acc[p.currency] = (acc[p.currency] || 0) + Number(pick(p) || 0);
+      return acc;
+    }, {});
+  const grossByCurrency = groupByCurrency((p) => p.gross_amount);
+  const commissionByCurrency = groupByCurrency((p) => p.platform_fee);
+  const paystackFeesByCurrency = groupByCurrency((p) => p.paystack_fee);
+  const developerNetByCurrency = groupByCurrency((p) => p.developer_amount);
+  const pendingByCurrency = balances.reduce<Record<string, number>>((acc, b) => {
+    acc[b.currency] = (acc[b.currency] || 0) + Number(b.available || 0);
+    return acc;
+  }, {});
+  const fmtGroup = (rec: Record<string, number>) =>
+    Object.keys(rec).length === 0 ? formatCurrency(0, 'GHS')
+      : Object.entries(rec).sort(([a], [b]) => (a === 'GHS' ? -1 : b === 'GHS' ? 1 : a.localeCompare(b)))
+          .map(([c, v]) => formatCurrency(v, c)).join(' · ');
+  // Breakdown bar is GHS-only (labelled as such in the UI).
+  const totalPlatformGross = grossByCurrency['GHS'] || 0;
+  const totalPlatformCommission = commissionByCurrency['GHS'] || 0;
+  const totalPaystackFees = paystackFeesByCurrency['GHS'] || 0;
+  const totalDeveloperNet = developerNetByCurrency['GHS'] || 0;
 
   const baseGross = totalPlatformGross || 1;
   const devSharePct = totalPlatformGross > 0 ? ((totalDeveloperNet / baseGross) * 100).toFixed(1) : '95.5';
@@ -85,11 +106,11 @@ export default function AdminHomePage() {
             <CardHeader className="pb-2 pt-4 px-4">
               <CardDescription className="text-xs">Platform Net Revenue</CardDescription>
               <CardTitle className="text-2xl font-bold font-mono text-amber-400">
-                {formatCurrency(totalPlatformCommission, 'GHS')}
+                {fmtGroup(commissionByCurrency)}
               </CardTitle>
             </CardHeader>
             <CardContent className="px-4 pb-4 pt-0">
-              <span className="text-[11px] text-muted-foreground">Collected commissions</span>
+              <span className="text-[11px] text-muted-foreground">Collected commissions, per currency</span>
             </CardContent>
           </Card>
 
@@ -97,7 +118,7 @@ export default function AdminHomePage() {
             <CardHeader className="pb-2 pt-4 px-4">
               <CardDescription className="text-xs">Gross Processed</CardDescription>
               <CardTitle className="text-2xl font-bold font-mono">
-                {formatCurrency(totalPlatformGross, 'GHS')}
+                {fmtGroup(grossByCurrency)}
               </CardTitle>
             </CardHeader>
             <CardContent className="px-4 pb-4 pt-0">
@@ -109,11 +130,11 @@ export default function AdminHomePage() {
             <CardHeader className="pb-2 pt-4 px-4">
               <CardDescription className="text-xs">Total Pending Payouts</CardDescription>
               <CardTitle className="text-2xl font-bold font-mono text-emerald-400">
-                {formatCurrency(totalPendingPayouts, 'GHS')}
+                {fmtGroup(pendingByCurrency)}
               </CardTitle>
             </CardHeader>
             <CardContent className="px-4 pb-4 pt-0">
-              <span className="text-[11px] text-muted-foreground">Owed to developers</span>
+              <span className="text-[11px] text-muted-foreground">Available balances owed to developers, per currency</span>
             </CardContent>
           </Card>
 
@@ -137,13 +158,13 @@ export default function AdminHomePage() {
           <CardHeader>
             <CardTitle className="text-lg">Platform Revenue Breakdown</CardTitle>
             <CardDescription>
-              Paystack fee deductions and developer payouts distributed through single account.
+              GHS only. Paystack fee deductions and developer payouts distributed through the single account.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <div className="space-y-4">
               <div className="flex justify-between text-xs font-semibold">
-                <span>Gross Inflow: {formatCurrency(totalPlatformGross, 'GHS')}</span>
+                <span>Gross Inflow (GHS): {formatCurrency(totalPlatformGross, 'GHS')}</span>
                 <span className="text-amber-400">Owner Net: {formatCurrency(totalPlatformCommission, 'GHS')}</span>
               </div>
               <div className="h-4 w-full bg-muted rounded-full overflow-hidden flex">

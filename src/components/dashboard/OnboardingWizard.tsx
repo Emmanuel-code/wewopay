@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { CheckCircle2, ShieldCheck, ArrowRight, Loader2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/db/supabase';
+import { extractFunctionError } from '@/utils/payoutService';
 
 interface OnboardingWizardProps {
   developer: Developer;
@@ -30,63 +31,45 @@ export default function OnboardingWizard({ developer, onComplete, onDismiss }: O
   const selectedBank = GHANA_BANKS.find((b) => b.code === selectedBankCode);
 
   const handleVerifyBank = async () => {
-    if (!accountNumber || accountNumber.length < 8) {
-      toast.error('Please enter a valid bank account number');
-      return;
-    }
-    if (!selectedBank) {
-      toast.error('Select your bank');
-      return;
-    }
-
+    if (!accountNumber || accountNumber.length < 8) { toast.error('Please enter a valid bank account number'); return; }
+    if (!selectedBank) { toast.error('Select your bank'); return; }
     setVerifying(true);
     try {
-      let resolvedName = `${developer.name || 'DEVELOPER'} ENTERPRISE / ${selectedBank?.name.toUpperCase()}`;
-
-      const { data: resData, error: funcErr } = await supabase.functions.invoke('resolve-bank', {
-        body: { accountNumber: accountNumber.trim(), bankCode: selectedBankCode },
+      // Server-side only: resolves the account with Paystack, creates the
+      // transfer recipient, and saves the verified bank details.
+      const { data, error } = await supabase.functions.invoke('verify-bank-recipient', {
+        body: { bank_code: selectedBankCode, bank_name: selectedBank.name, account_number: accountNumber.trim() },
       });
-
-      if (!funcErr && resData?.status && resData?.data?.account_name) {
-        resolvedName = resData.data.account_name;
-      }
-
-      setAccountName(resolvedName);
+      if (error) throw new Error(await extractFunctionError(error));
+      if (!data?.success || !data?.account_name) throw new Error(data?.error || 'Bank verification failed');
+      setAccountName(data.account_name);
       setVerified(true);
-      toast.success(`Account verified: ${resolvedName}`);
+      toast.success(`Account verified: ${data.account_name}`);
     } catch (err: any) {
-      toast.error('Could not verify bank account with Paystack API: ' + (err.message || ''));
-    } finally {
-      setVerifying(false);
-    }
+      setVerified(false);
+      toast.error('Could not verify bank account: ' + (err.message || 'check the details and try again'));
+    } finally { setVerifying(false); }
   };
 
-  const handleFinish = async () => {
-    if (!selectedBank) {
-      toast.error('Select your bank');
-      return;
-    }
+  // Bank details are already saved server-side by verify-bank-recipient;
+  // finishing only saves branding + onboarding state. Skipping the bank
+  // step is allowed — payouts stay blocked until a bank is verified.
+  const handleFinish = async (skipBank = false) => {
+    if (!skipBank && !verified) { toast.error('Verify your bank account first, or skip for now'); return; }
     setSaving(true);
     try {
-      const recipientCode = `RCP_${Math.random().toString(36).substring(2, 9).toUpperCase()}`;
-      await onComplete({
+      const res = await onComplete({
         business_name: businessName,
         logo_url: logoUrl || null,
-        bank_name: selectedBank?.name ?? null,
-        bank_code: selectedBankCode,
-        bank_account_number: accountNumber,
-        bank_account_name: accountName || `${developer.name} Business Account`,
-        bank_verified: true,
-        paystack_recipient_code: recipientCode,
         onboarding_completed: true,
       });
-
-      toast.success('Onboarding complete! Your bank account is ready for automated payouts.');
+      if (res?.error) throw res.error;
+      toast.success(skipBank
+        ? 'Onboarding complete. Verify a bank account in Settings before cashing out.'
+        : 'Onboarding complete! Your verified bank account is ready for payouts.');
     } catch (err: any) {
       toast.error(err.message || 'Failed to save settings');
-    } finally {
-      setSaving(false);
-    }
+    } finally { setSaving(false); }
   };
 
   return (
@@ -114,7 +97,7 @@ export default function OnboardingWizard({ developer, onComplete, onDismiss }: O
         <CardDescription>
           {step === 1
             ? 'Set how your invoices and payment links will appear to your clients.'
-            : 'Enter your bank details to receive automated payouts from client subscriptions.'}
+            : 'Enter your bank details so you can withdraw your available balance.'}
         </CardDescription>
       </CardHeader>
 
@@ -152,13 +135,13 @@ export default function OnboardingWizard({ developer, onComplete, onDismiss }: O
             <div className="p-3 bg-muted/50 rounded-lg text-xs text-muted-foreground flex items-start gap-2 border border-border/40">
               <ShieldCheck className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
               <span>
-                You do NOT need your own Paystack account. Client payments are processed securely by wewopay and dispatched directly into this local bank account via Paystack Transfer API.
+                You do NOT need your own Paystack account. Client payments are processed securely by wewopay and held in Wewopay's Paystack balance until released to your available balance, which you withdraw to this bank account.
               </span>
             </div>
 
             <div className="space-y-2">
               <Label>Select Bank (Ghana)</Label>
-              <Select value={selectedBankCode} onValueChange={setSelectedBankCode}>
+              <Select value={selectedBankCode} onValueChange={(v) => { setSelectedBankCode(v); setVerified(false); }}>
                 <SelectTrigger>
                   <SelectValue placeholder="Select your bank" />
                 </SelectTrigger>
@@ -235,13 +218,18 @@ export default function OnboardingWizard({ developer, onComplete, onDismiss }: O
             <Button variant="ghost" onClick={() => setStep(1)}>
               Back
             </Button>
-            <Button
-              onClick={handleFinish}
-              disabled={saving || !verified}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white"
-            >
-              {saving ? 'Completing...' : 'Save & Verify Account'}
-            </Button>
+            <div className="flex gap-2">
+              <Button variant="ghost" onClick={() => handleFinish(true)} disabled={saving}>
+                Skip bank for now
+              </Button>
+              <Button
+                onClick={() => handleFinish(false)}
+                disabled={saving || !verified}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              >
+                {saving ? 'Completing...' : 'Save & Finish'}
+              </Button>
+            </div>
           </div>
         )}
       </CardFooter>

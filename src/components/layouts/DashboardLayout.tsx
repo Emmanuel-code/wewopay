@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { useDeveloper } from '@/hooks/useDeveloper';
-import { formatCurrency } from '@/utils/paystack';
+import { formatCurrency, effectiveCommissionRate } from '@/utils/paystack';
+import { useDeveloperBalances, balanceFor } from '@/hooks/useDeveloperBalances';
 import {
   LayoutDashboard,
   FolderGit2,
@@ -29,30 +30,26 @@ interface DashboardLayoutProps {
 export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const { user, signOut, isAdmin } = useAuth();
   const { developer, refreshDeveloper } = useDeveloper();
+  const { balances, refreshBalances } = useDeveloperBalances(developer?.id);
+  const ghsBalance = balanceFor(balances, 'GHS');
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
 
-  const handleQuickCashOut = async () => {
+  const handleQuickCashOut = async (currency: string = 'GHS', available?: number) => {
     if (!developer) return;
     try {
       setWithdrawing(true);
-      const result = await executeCashOut(developer);
-
-      if (result.status === 'PENDING') {
-        toast.info(result.message);
-      } else {
-        toast.success(result.message);
-      }
-
+      const result = await executeCashOut(developer, currency, available);
+      if (result.status === 'PROCESSING') toast.info(result.message);
+      else toast.success(result.message);
       await refreshDeveloper();
+      await refreshBalances();
     } catch (err: any) {
       console.error('Withdrawal error:', err);
       toast.error('Cash out failed: ' + (err.message || 'Check your bank details in Settings.'));
-    } finally {
-      setWithdrawing(false);
-    }
+    } finally { setWithdrawing(false); }
   };
 
   const navItems = [
@@ -160,28 +157,42 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         {/* Bottom cash-out widget */}
         <div className="p-4 border-t border-border/40 m-3 rounded-xl bg-card border">
           <div className="flex items-center justify-between text-xs text-muted-foreground mb-1">
-            <span>Available Balance</span>
+            <span>Available (GHS)</span>
             <span className="font-mono text-emerald-400 font-bold">
-              {formatCurrency(developer?.pending_balance || 0, 'GHS')}
+              {formatCurrency(ghsBalance.available, 'GHS')}
             </span>
           </div>
+          {balances.filter((b) => b.currency !== 'GHS').map((b) => (
+            <div key={b.currency} className="flex items-center justify-between text-[11px] text-muted-foreground mb-1">
+              <span>Available ({b.currency})</span>
+              <span className="font-mono font-semibold">{formatCurrency(b.available, b.currency)}</span>
+            </div>
+          ))}
           <div className="text-[11px] text-muted-foreground flex items-center justify-between mb-3">
             <span>Comm. Rate</span>
-            <span className="font-semibold text-foreground">{developer?.commission_rate || 3.0}%</span>
+            <span className="font-semibold text-foreground">{effectiveCommissionRate(developer)}%</span>
           </div>
           <Button
             id="sidebar-cashout-btn"
             size="sm"
             className="w-full h-8 text-xs font-semibold gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-900/40 transition-all"
-            disabled={withdrawing || Number(developer?.pending_balance || 0) <= 0}
-            onClick={handleQuickCashOut}
+            disabled={withdrawing || Number(ghsBalance.available) <= 0}
+            onClick={() => handleQuickCashOut('GHS', Number(ghsBalance.available))}
           >
             {withdrawing ? (
               <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Processing...</>
             ) : (
-              <><ArrowDownToLine className="w-3.5 h-3.5" /> Cash Out Now</>
+              <><ArrowDownToLine className="w-3.5 h-3.5" /> Cash Out GHS</>
             )}
           </Button>
+          {balances.filter((b) => b.currency !== 'GHS' && Number(b.available) > 0).map((b) => (
+            <Button key={b.currency} size="sm" variant="outline"
+              className="w-full h-8 text-xs font-semibold mt-2"
+              disabled={withdrawing}
+              onClick={() => handleQuickCashOut(b.currency, Number(b.available))}>
+              Cash Out {b.currency} ({formatCurrency(b.available, b.currency)})
+            </Button>
+          ))}
         </div>
 
         {/* User logout */}

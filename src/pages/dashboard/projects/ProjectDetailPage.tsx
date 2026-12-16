@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
+import MilestonesPanel from '@/components/dashboard/MilestonesPanel';
 
 export default function ProjectDetailPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -67,8 +68,7 @@ export default function ProjectDetailPage() {
       // Find existing demo client or generate one on the fly for sandbox checkout
       let demoClient = clients.find((c) => c.status === 'PENDING' || c.status === 'ACTIVE');
       if (!demoClient) {
-        const dummyToken = `pay_test_${Math.random().toString(36).substring(2, 10)}_${Date.now()}`;
-        const portalToken = `portal_test_${Math.random().toString(36).substring(2, 10)}_${Date.now()}`;
+        // Tokens generated server-side; read back from inserted row.
         const { data, error } = await supabase
           .from('clients')
           .insert({
@@ -76,8 +76,6 @@ export default function ProjectDetailPage() {
             name: 'Sandbox Test Client',
             email: 'sandbox@test.local',
             status: 'PENDING',
-            payment_link_token: dummyToken,
-            portal_token: portalToken,
           })
           .select()
           .single();
@@ -168,7 +166,7 @@ export default function ProjectDetailPage() {
                 </Badge>
               </div>
               <p className="text-xs text-muted-foreground">
-                Plan Code: <span className="font-mono">{project.paystack_plan_code || 'N/A'}</span>
+                {project.escrow_enabled ? 'Milestone escrow project' : `Recurring billing · ${project.billing_cycle}`}
               </p>
             </div>
           </div>
@@ -245,6 +243,14 @@ export default function ProjectDetailPage() {
             </CardContent>
           </Card>
         </div>
+
+        {project.escrow_enabled ? (
+          <MilestonesPanel project={project} clients={clients} />
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            Milestone escrow is off for this project. Create a new project with “Milestone escrow” enabled to split a contract into funded milestones.
+          </p>
+        )}
 
         {/* Clients Table with Filter and Search */}
         <Card>

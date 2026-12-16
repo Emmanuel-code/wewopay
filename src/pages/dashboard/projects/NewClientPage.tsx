@@ -31,9 +31,8 @@ export default function NewClientPage() {
 
     try {
       setSaving(true);
-      const paymentToken = `pay_${Math.random().toString(36).substring(2, 12)}_${Date.now()}`;
-      const portalToken = `portal_${Math.random().toString(36).substring(2, 12)}_${Date.now()}`;
-
+      // Tokens are generated server-side (migration 00006 regenerates them);
+      // read them back from the inserted row instead of inventing our own.
       const { data, error } = await supabase
         .from('clients')
         .insert({
@@ -43,8 +42,6 @@ export default function NewClientPage() {
           phone: phone.trim() || null,
           notes: notes.trim() || null,
           status: 'PENDING',
-          payment_link_token: paymentToken,
-          portal_token: portalToken,
         })
         .select()
         .single();
@@ -60,7 +57,7 @@ export default function NewClientPage() {
         const { data: inviteData, error: inviteErr } = await supabase.functions.invoke('send-client-invite', {
           body: {
             client_id: data.id,
-            payment_link_url: `${window.location.origin}/pay/${paymentToken}`,
+            payment_link_url: `${window.location.origin}/pay/${data.payment_link_token}`,
           },
         });
         inviteSent = !inviteErr && !!inviteData?.success;

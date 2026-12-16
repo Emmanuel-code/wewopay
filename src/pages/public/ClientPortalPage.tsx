@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { supabase } from '@/db/supabase';
-import { Client, Project, Payment } from '@/types/types';
+import { Client, Project, Payment, Milestone } from '@/types/types';
+import { MilestoneStatusBadge } from '@/components/dashboard/MilestonesPanel';
 import { formatCurrency, formatDate } from '@/utils/paystack';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -24,60 +25,68 @@ export default function ClientPortalPage() {
   const [loading, setLoading] = useState(true);
   const [cancelling, setCancelling] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
+  const [milestones, setMilestones] = useState<Milestone[]>([]);
+  const [milestoneBusyId, setMilestoneBusyId] = useState<string | null>(null);
 
   const loadPortalData = async () => {
     if (!token) return;
     try {
       setLoading(true);
-      // 1. Attempt secure parameterized RPC function
+      // RPC only, fail closed: no direct-table fallback queries as anon.
       const { data: details, error: detailsErr } = await supabase.rpc('get_portal_details', {
         p_portal_token: token,
       });
-
-      if (!detailsErr && details && !details.error) {
-        setClient(details.client as Client);
-        if (details.project) {
-          setProject(details.project as Project);
-        }
-        setPayments((details.payments as Payment[]) || []);
-        return;
-      }
-
-      // 2. Resilient Direct Fallback
-      const { data: cData, error: cErr } = await supabase
-        .from('clients')
-        .select('*')
-        .eq('portal_token', token)
-        .maybeSingle();
-
-      if (cErr || !cData) {
+      if (detailsErr || !details || details.error || !details.client || !details.project) {
         toast.error('Invalid or expired portal link');
         return;
       }
-
-      setClient(cData as Client);
-
-      if (cData.project_id) {
-        const { data: pData } = await supabase
-          .from('projects')
-          .select('*')
-          .eq('id', cData.project_id)
-          .single();
-        setProject(pData as Project);
-      }
-
-      const { data: payData } = await supabase
-        .from('payments')
-        .select('*')
-        .eq('client_id', cData.id)
-        .order('created_at', { ascending: false });
-
-      setPayments((payData as Payment[]) || []);
+      setClient(details.client as Client);
+      setProject(details.project as Project);
+      setPayments((details.payments as Payment[]) || []);
+      setMilestones((details.milestones as Milestone[]) || []);
     } catch (err: any) {
       console.error(err);
+      toast.error('Invalid or expired portal link');
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleApproveMilestone = async (m: Milestone) => {
+    if (!token) return;
+    setMilestoneBusyId(m.id);
+    try {
+      const { data, error } = await supabase.rpc('approve_milestone_by_token', {
+        p_portal_token: token,
+        p_milestone_id: m.id,
+      });
+      if (error) throw error;
+      if (data && data.success === false) throw new Error(data.error || 'Approval was not confirmed');
+      toast.success('Milestone approved — funds released to the developer\'s available balance.');
+      await loadPortalData();
+    } catch (err: any) {
+      toast.error('Could not approve milestone: ' + err.message);
+    } finally { setMilestoneBusyId(null); }
+  };
+
+  const handleDisputeMilestone = async (m: Milestone) => {
+    if (!token) return;
+    const reason = window.prompt('Why are you disputing this milestone? The funds stay held while it is reviewed.');
+    if (!reason || !reason.trim()) return;
+    setMilestoneBusyId(m.id);
+    try {
+      const { data, error } = await supabase.rpc('dispute_milestone_by_token', {
+        p_portal_token: token,
+        p_milestone_id: m.id,
+        p_reason: reason.trim(),
+      });
+      if (error) throw error;
+      if (data && data.success === false) throw new Error(data.error || 'Dispute was not confirmed');
+      toast.success('Dispute opened — the funds stay held until it is resolved.');
+      await loadPortalData();
+    } catch (err: any) {
+      toast.error('Could not open dispute: ' + err.message);
+    } finally { setMilestoneBusyId(null); }
   };
 
   useEffect(() => {
@@ -131,8 +140,14 @@ export default function ClientPortalPage() {
     );
   }
 
-  // Check cancellation lock
-  const canCancel = project.client_can_cancel;
+  // Cancellation lock: self-service cancel opens cancel_lock_months after
+  // the subscription start (server enforces the same rule).
+  const lockStart = client.subscription_start_date || client.created_at;
+  const lockUntil = lockStart && project.cancel_lock_months > 0
+    ? new Date(new Date(lockStart).setMonth(new Date(lockStart).getMonth() + project.cancel_lock_months))
+    : null;
+  const inLockPeriod = !!lockUntil && new Date() < lockUntil;
+  const canCancel = project.client_can_cancel && !inLockPeriod;
 
   return (
     <div className="min-h-screen bg-background flex flex-col items-center p-4 md:p-8">
@@ -193,6 +208,48 @@ export default function ClientPortalPage() {
             </CardContent>
           </Card>
         </div>
+
+        {milestones.length > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">Milestones</CardTitle>
+              <CardDescription>
+                Funded milestone money is held in Wewopay's Paystack balance until you approve
+                delivery. Approve to release it, or dispute if the work is not as agreed.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {milestones.map((m) => (
+                <div key={m.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl border border-border/40 bg-muted/20">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-semibold text-sm">{m.title}</span>
+                      <MilestoneStatusBadge status={m.status} />
+                    </div>
+                    {m.description && <p className="text-xs text-muted-foreground mt-0.5">{m.description}</p>}
+                    {m.due_date && <p className="text-xs text-muted-foreground mt-0.5">Due {formatDate(m.due_date)}</p>}
+                    {m.status === 'DISPUTED' && m.dispute_reason && (
+                      <p className="text-xs text-rose-400 mt-1">Dispute: {m.dispute_reason}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono font-bold text-sm">{formatCurrency(m.amount, m.currency)}</span>
+                    {m.status === 'DELIVERED' && (
+                      <Button size="sm" disabled={milestoneBusyId === m.id} onClick={() => handleApproveMilestone(m)}>
+                        Approve &amp; release
+                      </Button>
+                    )}
+                    {(m.status === 'FUNDED' || m.status === 'DELIVERED') && (
+                      <Button size="sm" variant="outline" disabled={milestoneBusyId === m.id} onClick={() => handleDisputeMilestone(m)}>
+                        Dispute
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        )}
 
         {/* Payment History & Downloadable Receipts */}
         <Card>
@@ -289,37 +346,14 @@ export default function ClientPortalPage() {
                 variant="outline"
                 size="sm"
                 className="w-full text-xs"
-                onClick={() => {
-                  const paystackKey = import.meta.env.VITE_PAYSTACK_PUBLIC_KEY;
-                  if (!paystackKey || paystackKey.includes('xxxxxxxx')) {
-                    toast.info('Paystack public key is not configured.');
-                    return;
-                  }
-                  if (!(window as any).PaystackPop) {
-                    const script = document.createElement('script');
-                    script.src = 'https://js.paystack.co/v1/inline.js';
-                    script.onload = () => toast.info('Click again to open Paystack modal');
-                    document.head.appendChild(script);
-                    return;
-                  }
-                  const handler = (window as any).PaystackPop.setup({
-                    key: paystackKey,
-                    email: client.email,
-                    amount: 100, // 1 GHS verification authorization
-                    currency: project?.currency || 'GHS',
-                    ref: `UPD_${Math.random().toString(36).substring(2, 9).toUpperCase()}_${Date.now()}`,
-                    callback: async (_response: any) => {
-                      toast.success('New payment method verified and linked to your subscription!');
-                    },
-                    onClose: () => {
-                      toast.info('Card update window closed');
-                    },
-                  });
-                  handler.openIframe();
-                }}
+                onClick={() =>
+                  toast.info(
+                    'To change your payment method, pay your next invoice from the payment link your developer sent — the new card/MoMo becomes the one on file. No charge is made here.'
+                  )
+                }
               >
                 <CreditCard className="w-3.5 h-3.5 mr-1.5" />
-                Update Payment Method via Paystack
+                How to update payment method
               </Button>
             </CardContent>
           </Card>
@@ -334,6 +368,17 @@ export default function ClientPortalPage() {
             <CardContent>
               {client.status === 'CANCELLED' ? (
                 <p className="text-xs text-muted-foreground">This subscription has already been cancelled.</p>
+              ) : inLockPeriod ? (
+                <div className="space-y-2">
+                  <Button variant="destructive" size="sm" className="w-full text-xs" disabled>
+                    <Ban className="w-3.5 h-3.5 mr-1.5" />
+                    Cancel Subscription
+                  </Button>
+                  <p className="text-xs text-muted-foreground">
+                    Self-service cancellation opens on {formatDate(lockUntil?.toISOString())} — this
+                    plan has a {project.cancel_lock_months}-month initial lock-in period.
+                  </p>
+                </div>
               ) : canCancel ? (
                 <Button
                   variant="destructive"

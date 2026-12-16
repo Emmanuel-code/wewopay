@@ -5,6 +5,10 @@ export type ClientStatus = 'PENDING' | 'ACTIVE' | 'OVERDUE' | 'PAUSED' | 'CANCEL
 export type PaymentStatus = 'PENDING' | 'SUCCESS' | 'FAILED' | 'REFUNDED';
 export type PayoutStatus = 'PENDING' | 'PROCESSING' | 'SUCCESS' | 'FAILED';
 export type ReminderType = 'UPCOMING_RENEWAL' | 'PAYMENT_FAILED' | 'MANUAL';
+export type MilestoneStatus =
+  | 'PENDING_FUNDING' | 'FUNDED' | 'DELIVERED' | 'APPROVED'
+  | 'RELEASED' | 'DISPUTED' | 'REFUNDED' | 'CANCELLED';
+export type PaymentKind = 'CLIENT_PAYMENT' | 'MILESTONE_FUNDING' | 'PLAN_UPGRADE';
 
 export interface Profile {
   id: string;
@@ -30,6 +34,7 @@ export interface Developer {
   bank_verified: boolean;
   paystack_recipient_code: string | null;
   onboarding_completed: boolean;
+  plan_expires_at: string | null;
   pending_balance: number;
   total_earned: number;
   created_at: string;
@@ -49,6 +54,7 @@ export interface Project {
   cancel_policy: string | null;
   brand_color: string | null;
   paystack_plan_code: string | null;
+  escrow_enabled: boolean;
   is_active: boolean;
   created_at: string;
   clients_count?: number;
@@ -78,7 +84,10 @@ export interface Client {
 
 export interface Payment {
   id: string;
-  client_id: string;
+  client_id: string | null;
+  developer_id: string | null;
+  milestone_id: string | null;
+  kind: PaymentKind | null;
   paystack_ref: string;
   gross_amount: number;
   paystack_fee: number;
@@ -92,6 +101,32 @@ export interface Payment {
   payout_id: string | null;
   created_at: string;
   client?: Client;
+}
+
+export interface Milestone {
+  id: string;
+  project_id: string;
+  client_id: string;
+  title: string;
+  description: string | null;
+  amount: number;
+  currency: string;
+  status: MilestoneStatus;
+  sort_order: number;
+  due_date: string | null;
+  dispute_reason: string | null;
+  delivered_at: string | null;
+  approved_at: string | null;
+  released_at: string | null;
+  created_at: string;
+}
+
+export interface DeveloperBalance {
+  developer_id: string;
+  currency: string;
+  available: number;
+  reserved: number;
+  total_earned: number;
 }
 
 export interface Payout {

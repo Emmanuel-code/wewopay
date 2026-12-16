@@ -113,3 +113,14 @@ export function formatDate(dateString: string | null | undefined): string {
     return '—';
   }
 }
+
+/** Effective commission: an expired paid plan falls back to the FREE 3% rate. */
+export function effectiveCommissionRate(dev: { plan?: string; commission_rate?: number; plan_expires_at?: string | null } | null | undefined): number {
+  if (!dev) return 3.0;
+  if (dev.plan && dev.plan !== 'FREE' && dev.plan_expires_at && new Date(dev.plan_expires_at) < new Date()) return 3.0;
+  return Number(dev.commission_rate ?? 3.0);
+}
+
+export function isPlanExpired(dev: { plan?: string; plan_expires_at?: string | null } | null | undefined): boolean {
+  return !!dev && !!dev.plan && dev.plan !== 'FREE' && !!dev.plan_expires_at && new Date(dev.plan_expires_at) < new Date();
+}
