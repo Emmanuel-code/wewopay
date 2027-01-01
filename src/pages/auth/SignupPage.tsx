@@ -122,7 +122,7 @@ export default function SignupPage() {
             <span className="text-2xl font-bold tracking-tight text-foreground">wewopay</span>
           </Link>
           <p className="text-sm text-muted-foreground">
-            Join developers getting paid on autopilot without a registered company
+            Set up billing for your next client project — no registered company required
           </p>
         </div>
 
