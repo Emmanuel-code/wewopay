@@ -34,8 +34,8 @@ const FEATURES = [
   },
   {
     icon: Send,
-    title: 'One-Click Payouts',
-    desc: 'Funds hit your bank account via Paystack Transfer API. GHS, NGN, USD — your currency, your terms.',
+    title: 'Withdrawals',
+    desc: 'Withdraw released funds to your verified bank or MoMo via Paystack. GHS, NGN, USD — your currency, your terms.',
     color: 'text-amber-400',
     bg: 'bg-amber-500/10 border-amber-500/20',
   },
@@ -55,8 +55,8 @@ const FEATURES = [
   },
   {
     icon: Shield,
-    title: 'Enterprise Security',
-    desc: 'Row-level security, HMAC-verified webhooks, and encrypted bank account data. Built to pass audits.',
+    title: 'Security basics',
+    desc: 'Row-level security, HMAC-verified webhooks, no card details stored.',
     color: 'text-rose-400',
     bg: 'bg-rose-500/10 border-rose-500/20',
   },
@@ -78,7 +78,7 @@ const PLANS = [
     desc: 'For growing studios & agencies.',
     commission: '1.5%',
     breakeven: 'Pays for itself once you bill GH₵6,600/month — the 1.5% you save covers the GH₵99.',
-    features: ['Everything in Free', 'Unlimited active clients', 'Priority payout queue', 'CSV client export', 'Subscription lock-in periods', 'Branded checkout pages'],
+    features: ['Everything in Free', 'Unlimited active clients', 'CSV client export', 'Subscription lock-in periods', 'Branded checkout pages'],
     cta: 'Start Pro trial',
     highlight: true,
   },
@@ -88,7 +88,7 @@ const PLANS = [
     desc: 'For teams and high-volume operators.',
     commission: '0.8%',
     breakeven: 'Beats Pro once you bill GH₵28,600/month — the extra 0.7% you save covers the GH₵200 difference.',
-    features: ['Everything in Pro', 'Lowest commission rate', 'Dedicated account manager', 'Custom cancel policies', 'Direct REST API access', 'SLA support'],
+    features: ['Everything in Pro', 'Lowest commission rate', 'Custom cancel policies'],
     cta: 'Contact us',
     highlight: false,
   },
@@ -97,7 +97,7 @@ const PLANS = [
 
 
 const STEPS = [
-  { step: '01', title: 'Create your account', desc: 'Sign up and complete the 2-minute onboarding to link your bank account.' },
+  { step: '01', title: 'Create your account', desc: 'Sign up and complete onboarding to link your bank account.' },
   { step: '02', title: 'Set up a billing project', desc: 'Define your service, pricing, billing cycle, and cancellation policy.' },
   { step: '03', title: 'Add clients & share links', desc: 'Add client details and share their unique payment link via email or WhatsApp.' },
   { step: '04', title: 'Withdraw to your bank', desc: 'Clients pay via Paystack. Released funds land in your available balance — withdraw them to your bank when you choose.' },
@@ -196,6 +196,7 @@ export default function LandingPage() {
               <span className="ml-4 text-xs text-white/20 font-mono">app.wewopay.com/dashboard</span>
             </div>
             {/* Dashboard preview content */}
+            <div className="px-6 pt-4 text-[10px] font-semibold uppercase tracking-wider text-amber-400">Sample data — illustrative dashboard, not real earnings</div>
             <div className="p-6 grid grid-cols-2 sm:grid-cols-4 gap-4">
               {[
                 { label: 'Pending Balance', value: 'GH₵ 4,820', color: 'text-emerald-400' },
@@ -290,9 +291,9 @@ export default function LandingPage() {
               How it works
             </Badge>
             <h2 className="text-4xl sm:text-5xl font-black tracking-tight mb-4">
-              Up and running in{' '}
+              Set up in{' '}
               <span className="bg-gradient-to-r from-emerald-400 to-teal-400 bg-clip-text text-transparent">
-                under 5 minutes
+                minutes
               </span>
             </h2>
           </div>
@@ -407,15 +408,15 @@ export default function LandingPage() {
               </span>
             </h2>
             <p className="text-white/60 text-lg leading-relaxed max-w-2xl mx-auto">
-              WewoPay was built by Emmanuel Jimah Bakeri, a freelance developer in Ghana
+              WewoPay was built by Emmanuel Jimah Bakeri, a developer and enrolled nurse at War Memorial Hospital in Ghana
               who got tired of chasing invoices, begging for upfronts, and watching good
               work go unpaid. So he built the thing he wished existed — a platform where
-              both sides are protected and nobody has to chase anybody.
+              milestone funds are held until the client approves delivery and nobody has to chase anybody. Wewopay is not a bank or a licensed escrow agent.
             </p>
           </div>
           <div className="grid md:grid-cols-3 gap-5 mt-12">
             {[
-              { icon: Shield, title: 'Escrow on every milestone', desc: 'Milestone funds are held in Wewopay\'s Paystack balance until you deliver and the client approves, then credited to your available balance. No more working on trust alone.' },
+              { icon: Shield, title: 'Milestone hold (in testing)', desc: 'Funds are held in Wewopay\'s Paystack balance until you deliver and the client approves. Wewopay is not a bank or a licensed escrow agent.' },
               { icon: Send, title: 'Clients pay without an account', desc: 'One link, no signup, no friction. If paying is easy, paying happens.' },
               { icon: DollarSign, title: 'Payouts straight to your bank', desc: 'GHS, NGN and USD via Paystack. No registered company required.' },
             ].map((item) => (
@@ -451,14 +452,14 @@ export default function LandingPage() {
             Developer, CEO &amp; Founder of WewoPay
           </p>
           <p className="text-white/60 text-lg leading-relaxed max-w-2xl mx-auto">
-            Emmanuel is a freelance developer in Ghana. He built WewoPay out of his
+            Emmanuel is a developer and enrolled nurse at War Memorial Hospital in Ghana. He built WewoPay out of his
             own experience getting paid as a developer — chasing invoices, begging
             for upfronts, and watching good work go unpaid — so other developers
             can get paid on autopilot, without a company.
           </p>
           <p className="text-white/60 text-lg leading-relaxed max-w-2xl mx-auto mt-5">
-            WewoPay is a milestone escrow and developer payment platform:
-            developers create retainer plans or escrow milestones, collect
+            WewoPay is a milestone billing and developer payment platform:
+            developers create retainer plans or milestone holds (in testing), collect
             client payments via Paystack, and withdraw released funds to
             their bank — in GHS, NGN and USD, with no registered company
             required. Milestone funds are held in Wewopay's Paystack balance
@@ -508,7 +509,7 @@ export default function LandingPage() {
             Ready to stop chasing invoices?
           </h2>
           <p className="text-white/50 text-lg mb-10">
-            Join developers getting paid on autopilot. It takes 5 minutes to set up your first billing project.
+            Set up billing for your next client project.
           </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
             <Link to="/signup">
