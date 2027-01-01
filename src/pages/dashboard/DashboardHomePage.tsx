@@ -45,7 +45,7 @@ export default function DashboardHomePage() {
   useEffect(() => {
     if (developer?.id) {
       loadDashboardData(developer.id);
-      if (!developer.onboarding_completed || !developer.bank_verified) {
+      if (!developer.onboarding_completed) {
         setShowWizard(true);
       }
     }

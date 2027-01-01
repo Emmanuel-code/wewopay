@@ -354,7 +354,7 @@ export default function PublicPaymentPage() {
             {developer?.business_name || developer?.name || 'Developer Studio'}
           </h2>
           <p className="text-xs text-muted-foreground">
-            {isEscrow ? 'Secure milestone escrow checkout powered by Paystack' : 'Secure client subscription checkout powered by Paystack'}
+            {isEscrow ? 'Milestone hold checkout (in testing) powered by Paystack' : 'Secure client subscription checkout powered by Paystack'}
           </p>
         </div>
 
@@ -431,7 +431,7 @@ export default function PublicPaymentPage() {
                   );
                 })}
                 <p className="text-[11px] text-muted-foreground">
-                  Funds are held in escrow in Wewopay's Paystack balance until you approve delivery
+                  Funds are held in Wewopay's Paystack balance until you approve delivery
                   of the milestone, or a dispute is resolved. Wewopay is not a bank or licensed escrow agent.
                 </p>
               </div>
@@ -487,7 +487,7 @@ export default function PublicPaymentPage() {
                 {isEscrow ? (
                   <>I agree to fund this milestone for{' '}
                     <strong className="text-foreground">{formatCurrency(amountDue, project?.currency)}</strong>{' '}
-                    via Paystack, held in escrow until I approve delivery, according to the stated terms.</>
+                    via Paystack, held until I approve delivery, according to the stated terms.</>
                 ) : (
                   <>I authorize recurring charges of{' '}
                     <strong className="text-foreground">{formatCurrency(project?.amount || 0, project?.currency)}</strong>{' '}
@@ -518,7 +518,7 @@ export default function PublicPaymentPage() {
 
           <CardFooter className="bg-muted/20 border-t border-border/40 p-3 flex items-center justify-center gap-2 text-[11px] text-muted-foreground">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-            <span>256-bit encrypted single-account Paystack checkout</span>
+            <span>Checkout powered by Paystack — Wewopay never stores your card details</span>
           </CardFooter>
         </Card>
 

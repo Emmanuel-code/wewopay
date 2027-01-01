@@ -22,7 +22,7 @@ export default function NewProjectPage() {
   const [description, setDescription] = useState('');
   const [currency, setCurrency] = useState('GHS');
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('MONTHLY');
-  const [amount, setAmount] = useState('500');
+  const [amount, setAmount] = useState('');
   const [trialDays, setTrialDays] = useState('0');
   const [clientCanCancel, setClientCanCancel] = useState(true);
   const [cancelLockMonths, setCancelLockMonths] = useState('3');
@@ -77,7 +77,7 @@ export default function NewProjectPage() {
 
       if (error) throw error;
 
-      toast.success(escrowEnabled ? 'Escrow project created — add milestones and a client next.' : 'Project created!');
+      toast.success(escrowEnabled ? 'Milestone-hold project created (in testing) — add milestones and a client next.' : 'Project created!');
       navigate(`/dashboard/projects/${data.id}`);
     } catch (err: any) {
       console.error(err);
@@ -216,12 +216,12 @@ export default function NewProjectPage() {
               <div className="pt-4 border-t border-border/40">
                 <div className="flex items-center justify-between">
                   <div className="space-y-0.5">
-                    <Label className="text-base">Milestone escrow</Label>
+                    <Label className="text-base">Milestone hold (in testing)</Label>
                     <p className="text-xs text-muted-foreground">
                       Split the contract into milestones. The client funds each milestone up front;
                       funds are held in Wewopay's Paystack balance and released to your available
                       balance only after the client approves delivery (or a dispute is resolved).
-                      Escrow projects are one-time, not recurring.
+                      Milestone-hold projects are one-time, not recurring. Wewopay is not a bank or a licensed escrow agent.
                     </p>
                   </div>
                   <Switch checked={escrowEnabled} onCheckedChange={setEscrowEnabled} />
