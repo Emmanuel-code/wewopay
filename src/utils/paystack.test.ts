@@ -2,10 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { calculatePaystackFee, calculatePaymentSplits, formatCurrency } from './paystack';
 
 describe('Paystack fee calculation', () => {
-  it('calculates Ghana (GHS) fee at 1.5%', () => {
-    // 500 GHS * 1.5% = 7.50 GHS
+  it('calculates Ghana (GHS) fee at 1.95%', () => {
+    // 500 GHS * 1.95% = 9.75 GHS
     const fee = calculatePaystackFee(500, 'GHS');
-    expect(fee).toBe(7.5);
+    expect(fee).toBe(9.75);
   });
 
   it('calculates USD fee with 2.9% + 0.30 fixed fee', () => {
@@ -16,14 +16,14 @@ describe('Paystack fee calculation', () => {
 
   it('calculates payment splits accurately', () => {
     // 500 GHS with 3.0% commission:
-    // Paystack fee (1.5%) = 7.50
+    // Paystack fee (1.95%) = 9.75
     // Platform fee (3.0%) = 15.00
-    // Net to dev = 500 - 7.50 - 15.00 = 477.50
+    // Net to dev = 500 - 9.75 - 15.00 = 475.25
     const splits = calculatePaymentSplits(500, 3.0, 'GHS');
     expect(splits.grossAmount).toBe(500);
-    expect(splits.paystackFee).toBe(7.5);
+    expect(splits.paystackFee).toBe(9.75);
     expect(splits.platformFee).toBe(15);
-    expect(splits.developerAmount).toBe(477.5);
+    expect(splits.developerAmount).toBe(475.25);
   });
 
   it('formats currency with symbol and 2 decimal points', () => {

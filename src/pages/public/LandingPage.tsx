@@ -35,7 +35,7 @@ const FEATURES = [
   {
     icon: Send,
     title: 'Withdrawals',
-    desc: 'Withdraw released funds to your verified bank or MoMo via Paystack. GHS, NGN, USD — your currency, your terms.',
+    desc: 'Withdraw released funds to your verified Ghana bank or MoMo via Paystack. Payouts are GHS-only while in testing; project billing supports GHS, NGN and USD.',
     color: 'text-amber-400',
     bg: 'bg-amber-500/10 border-amber-500/20',
   },
@@ -78,8 +78,8 @@ const PLANS = [
     desc: 'For growing studios & agencies.',
     commission: '1.5%',
     breakeven: 'Pays for itself once you bill GH₵6,600/month — the 1.5% you save covers the GH₵99.',
-    features: ['Everything in Free', 'Unlimited active clients', 'CSV client export', 'Subscription lock-in periods', 'Branded checkout pages'],
-    cta: 'Start Pro trial',
+    features: ['Everything in Free', 'Lower commission on every payment'],
+    cta: 'Upgrade to Pro',
     highlight: true,
   },
   {
@@ -88,8 +88,8 @@ const PLANS = [
     desc: 'For teams and high-volume operators.',
     commission: '0.8%',
     breakeven: 'Beats Pro once you bill GH₵28,600/month — the extra 0.7% you save covers the GH₵200 difference.',
-    features: ['Everything in Pro', 'Lowest commission rate', 'Custom cancel policies'],
-    cta: 'Contact us',
+    features: ['Everything in Pro', 'Lowest commission rate'],
+    cta: 'Upgrade to Business',
     highlight: false,
   },
 ];

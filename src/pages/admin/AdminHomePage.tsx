@@ -65,9 +65,9 @@ export default function AdminHomePage() {
   const totalDeveloperNet = developerNetByCurrency['GHS'] || 0;
 
   const baseGross = totalPlatformGross || 1;
-  const devSharePct = totalPlatformGross > 0 ? ((totalDeveloperNet / baseGross) * 100).toFixed(1) : '95.5';
+  const devSharePct = totalPlatformGross > 0 ? ((totalDeveloperNet / baseGross) * 100).toFixed(1) : '95.1';
   const commissionPct = totalPlatformGross > 0 ? ((totalPlatformCommission / baseGross) * 100).toFixed(1) : '3.0';
-  const paystackFeePct = totalPlatformGross > 0 ? ((totalPaystackFees / baseGross) * 100).toFixed(1) : '1.5';
+  const paystackFeePct = totalPlatformGross > 0 ? ((totalPaystackFees / baseGross) * 100).toFixed(1) : '2.0';
 
   const freeDevs = developers.filter((d) => d.plan === 'FREE').length;
   const proDevs = developers.filter((d) => d.plan === 'PRO').length;

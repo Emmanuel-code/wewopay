@@ -112,7 +112,7 @@ export default function MilestonesPanel({ project, clients }: { project: Project
   return (
     <Card>
       <CardHeader className="pb-3">
-        <CardTitle className="text-lg">Milestone Escrow</CardTitle>
+        <CardTitle className="text-lg">Milestone hold (in testing)</CardTitle>
         <CardDescription>
           Clients fund each milestone up front. Funds are held in Wewopay's Paystack balance
           until the client approves your delivery, then credited to your available balance

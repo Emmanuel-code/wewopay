@@ -54,6 +54,12 @@ export default function ClientPortalPage() {
 
   const handleApproveMilestone = async (m: Milestone) => {
     if (!token) return;
+    const confirmed = window.confirm(
+      `Approve and release ${formatCurrency(m.amount, m.currency)} to the developer? ` +
+      'This releases the held milestone funds and cannot be undone from this page. ' +
+      'Only approve if the delivered work is as agreed.'
+    );
+    if (!confirmed) return;
     setMilestoneBusyId(m.id);
     try {
       const { data, error } = await supabase.rpc('approve_milestone_by_token', {

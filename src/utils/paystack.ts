@@ -31,18 +31,19 @@ export const NIGERIA_BANKS: BankOption[] = [
 ];
 
 /**
- * Paystack fee calculation rules based on specification:
- * - GHS: 1.5%
- * - NGN: 1.5% + NGN 100 (capped at 2000)
- * - USD: 2.9% + USD 0.30
- * - KES: 1.5%
+ * Paystack fee ESTIMATE for previews only — server splits use Paystack's
+ * actual reported fee per transaction, never this estimate.
+ * - GHS: 1.95% (published Ghana rate: cards / MoMo / bank transfer)
+ * - NGN: 1.5% + NGN 100 (capped at 2000) — verify vs current country pricing
+ * - USD: 2.9% + USD 0.30 — verify vs current country pricing
+ * - KES: 1.5% — verify vs current country pricing
  */
 export function calculatePaystackFee(amount: number, currency: string = 'GHS'): number {
   const curr = currency.toUpperCase();
   const amountInCents = Math.round(Number(amount || 0) * 100);
 
   if (curr === 'GHS') {
-    return Math.round(amountInCents * 0.015) / 100;
+    return Math.round(amountInCents * 0.0195) / 100;
   }
   if (curr === 'NGN') {
     let feeInCents = Math.round(amountInCents * 0.015);

@@ -197,7 +197,7 @@ export default function OnboardingWizard({ developer, onComplete, onDismiss }: O
                   </div>
                 </div>
                 <span className="text-[10px] bg-emerald-500/20 px-2 py-0.5 rounded font-bold">
-                  MATCH CONFIRMED
+                  ACCOUNT FOUND — CONFIRM IT IS YOURS
                 </span>
               </div>
             )}

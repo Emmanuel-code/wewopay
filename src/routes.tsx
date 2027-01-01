@@ -2,6 +2,7 @@ import React from 'react';
 import LandingPage from './pages/public/LandingPage';
 import LoginPage from './pages/auth/LoginPage';
 import SignupPage from './pages/auth/SignupPage';
+import ResetPasswordPage from './pages/auth/ResetPasswordPage';
 import DashboardHomePage from './pages/dashboard/DashboardHomePage';
 import ProjectsListPage from './pages/dashboard/projects/ProjectsListPage';
 import NewProjectPage from './pages/dashboard/projects/NewProjectPage';
@@ -33,6 +34,7 @@ export const routes: RouteConfig[] = [
   // Authentication (Public)
   { path: '/login', element: <LoginPage />, public: true },
   { path: '/signup', element: <SignupPage />, public: true },
+  { path: '/reset-password', element: <ResetPasswordPage />, public: true },
 
   // Public Endpoints (Client checkout & portal)
   { path: '/pay/:token', element: <PublicPaymentPage />, public: true },

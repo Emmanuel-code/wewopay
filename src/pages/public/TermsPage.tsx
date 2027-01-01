@@ -35,16 +35,17 @@ export default function TermsPage() {
             <p className="mt-2">
               WewoPay charges a platform commission on each successful client payment, based on your
               plan: Free 3.0%, Pro 1.5%, Business 0.8% per transaction. Paystack's actual processing
-              fee also applies. For escrow milestones, both are deducted when the milestone is
-              released. Paid plans run for the period shown in your settings; after expiry your
+              fee also applies. Paystack's published Ghana rate is 1.95% (estimate;
+              the actual fee per transaction governs). For milestone holds (in testing), both
+              are deducted when the milestone is released. Paid plans run for the period shown in your settings; after expiry your
               account bills at the Free 3.0% rate until renewed.
             </p>
           </section>
 
           <section>
-            <h2 className="text-base font-semibold text-foreground">4. Milestone escrow, disputes and refunds</h2>
+            <h2 className="text-base font-semibold text-foreground">4. Milestone hold (in testing), disputes and refunds</h2>
             <p className="mt-2">
-              On escrow projects, the client funds each milestone up front. Funded milestone money
+              On milestone-hold projects (in testing), the client funds each milestone up front. Funded milestone money
               is held in WewoPay's Paystack balance — WewoPay is not a bank or a licensed escrow
               agent — until the client approves delivery, at which point the amount, minus the
               actual Paystack fee and your platform commission, is credited to your available
@@ -55,7 +56,7 @@ export default function TermsPage() {
               WewoPay reviews the dispute. WewoPay may release the funds to the developer or refund
               the client, based on the evidence both sides provide. Refunds are returned to the
               client's original payment method via Paystack; Paystack's processing fee may not be
-              refundable. Non-escrow payments are credited to your available balance once confirmed.
+              refundable. Other payments are credited to your available balance once confirmed.
               You remain responsible for delivering the work your clients paid for.
             </p>
           </section>

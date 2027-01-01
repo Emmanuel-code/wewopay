@@ -15,6 +15,22 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const handleForgotPassword = async () => {
+    if (!email.trim()) {
+      toast.error('Enter your email above first, then tap Forgot password');
+      return;
+    }
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+      if (error) throw error;
+      toast.success('If that email has an account, a password reset link is on its way. Check your inbox.');
+    } catch (err: any) {
+      toast.error(err.message || 'Could not send reset link. Try again.');
+    }
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !password) {
@@ -110,9 +126,9 @@ export default function LoginPage() {
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <Label htmlFor="password">Password</Label>
-                  <span className="text-xs text-muted-foreground hover:text-foreground cursor-pointer">
+                  <button type="button" onClick={handleForgotPassword} className="text-xs text-muted-foreground hover:text-foreground underline">
                     Forgot password?
-                  </span>
+                  </button>
                 </div>
                 <Input
                   id="password"
@@ -146,7 +162,7 @@ export default function LoginPage() {
         </Card>
 
         <p className="text-center text-xs text-muted-foreground">
-          Protected by Paystack single account payout vault & 256-bit encryption.
+          Payments processed by Paystack. Wewopay never stores your card details.
         </p>
       </div>
     </div>

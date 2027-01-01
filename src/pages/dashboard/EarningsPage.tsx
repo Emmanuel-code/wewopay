@@ -86,7 +86,7 @@ export default function EarningsPage() {
   // explainer never shows another tier's commission rate.
   const tierRate = effectiveCommissionRate(developer);
   const exampleInvoice = 500;
-  const examplePaystackFee = exampleInvoice * 0.015;
+  const examplePaystackFee = exampleInvoice * 0.0195;
   const examplePlatformFee = (exampleInvoice * tierRate) / 100;
   const exampleNet = exampleInvoice - examplePaystackFee - examplePlatformFee;
 
@@ -237,7 +237,7 @@ export default function EarningsPage() {
                 How Paystack Single-Account Payouts Work:
               </p>
               <p className="text-muted-foreground">
-                When a client pays your GHS 500 invoice, Paystack charges 1.5% (~GHS {examplePaystackFee.toFixed(2)}). The platform deducts your {developer?.plan || 'FREE'} tier commission ({tierRate}% = GHS {examplePlatformFee.toFixed(2)}). The remaining GHS {exampleNet.toFixed(2)} is credited to your available balance, which you withdraw to your bank: <strong>{developer?.bank_account_number ? `${developer.bank_name} (••••${developer.bank_account_number.slice(-4)})` : 'Not set'}</strong>.
+                When a client pays your GHS 500 invoice, Paystack charges an estimated 1.95% in Ghana (~GHS {examplePaystackFee.toFixed(2)}; the actual fee is shown per transaction). The platform deducts your {developer?.plan || 'FREE'} tier commission ({tierRate}% = GHS {examplePlatformFee.toFixed(2)}). The remaining GHS {exampleNet.toFixed(2)} is credited to your available balance, which you withdraw to your bank: <strong>{developer?.bank_account_number ? `${developer.bank_name} (••••${developer.bank_account_number.slice(-4)})` : 'Not set'}</strong>.
               </p>
             </div>
           </div>

@@ -41,17 +41,17 @@ export default function PrivacyPage() {
             <h2 className="text-base font-semibold text-foreground">4. Security</h2>
             <p className="mt-2">
               Account data is protected with row-level database isolation, and payment webhooks are
-              verified with HMAC signatures. Bank account details are stored encrypted and are only
-              used to disburse your payouts.
+              verified with HMAC signatures. Bank account details are only used to disburse your payouts. Do not
+              share your login or payout details with anyone claiming to be support.
             </p>
           </section>
 
           <section>
             <h2 className="text-base font-semibold text-foreground">5. Your choices</h2>
             <p className="mt-2">
-              You can update your studio and bank details in your dashboard at any time. You can
-              delete your account from the Danger Zone in Account Settings; deletion removes your
-              account data, subject to records we must keep for financial accountability.
+              You can update your studio and bank details in your dashboard at any time. To request deletion of your account and data, contact us from your
+              account email; we will confirm what can be deleted and what records we must keep
+              for financial accountability.
             </p>
           </section>
 
