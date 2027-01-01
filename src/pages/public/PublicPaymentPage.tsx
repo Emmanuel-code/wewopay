@@ -273,7 +273,7 @@ export default function PublicPaymentPage() {
             <CardTitle className="text-2xl font-bold">Payment Confirmed!</CardTitle>
             <p className="text-sm text-muted-foreground">
               Thank you, {client?.name}. Your payment for <strong>{project?.name}</strong> has been successfully processed by Paystack.
-              {isEscrow && ' Your funds are held in escrow in Wewopay\'s Paystack balance until you approve delivery of the milestone.'}
+              {isEscrow && ' Your funds are held in Wewopay\'s Paystack balance until you approve delivery of the milestone.'}
             </p>
           </div>
 

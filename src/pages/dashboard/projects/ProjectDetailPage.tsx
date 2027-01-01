@@ -166,7 +166,7 @@ export default function ProjectDetailPage() {
                 </Badge>
               </div>
               <p className="text-xs text-muted-foreground">
-                {project.escrow_enabled ? 'Milestone escrow project' : `Recurring billing · ${project.billing_cycle}`}
+                {project.escrow_enabled ? 'Milestone hold project (in testing)' : `Recurring billing · ${project.billing_cycle}`}
               </p>
             </div>
           </div>
@@ -248,7 +248,7 @@ export default function ProjectDetailPage() {
           <MilestonesPanel project={project} clients={clients} />
         ) : (
           <p className="text-xs text-muted-foreground">
-            Milestone escrow is off for this project. Create a new project with “Milestone escrow” enabled to split a contract into funded milestones.
+            Milestone hold is off for this project. Create a new project with “Milestone hold (in testing)” enabled to split a contract into funded milestones.
           </p>
         )}
 
