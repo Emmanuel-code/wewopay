@@ -10,6 +10,6 @@ jobs:
         with:
           version: latest
       - name: Deploy all edge functions
-        run: supabase functions deploy --project-ref tkbxersyswhsyieeovkq
+        run: supabase functions deploy --project-ref tkbxersyswhsyieeovkq --yes
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
